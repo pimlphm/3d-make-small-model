@@ -46,8 +46,9 @@ CRITICAL: length_mm is the readable overall L in millimetres; diameter_mm is rea
 compressor_stages and turbine_stages are the visible AXIAL ROTOR row counts. Copy these counts exactly.
 Do not count individual circumferential blades, stator/guide rows, combustors or nozzles as compressor/turbine rotor stages.
 For a compressor-only drawing use turbine_stages=0; for a turbine-only drawing use compressor_stages=0.
-fan_blade_count,compressor_blade_count,turbine_blade_count are representative circumferential blade counts.
-If those counts are not legible, infer moderate counts (e.g. 16-24) and explicitly label them assumed.
+fan_blade_count,compressor_blade_count,turbine_blade_count mean CIRCUMFERENTIAL blades PER row,
+independent of the number of AXIAL rotor rows. Never copy a rotor-stage count into a blade_count field.
+When circumferential counts are not visible, infer 16..32 blades per row and explicitly label them assumed.
 core_ratio,shaft_ratio,rear_ratio are rough radial proportions relative to D/2, NOT millimetres.
 compressor_start_fraction,compressor_end_fraction,turbine_start_fraction,turbine_end_fraction
 are rough axial proportions 0..1 along L. Estimate these fractions from the visible relative positions.
@@ -202,6 +203,7 @@ def generate_axial_recipe(image_path, prompt="", *, endpoint=None, model=DEFAULT
 def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
     """Export recipe, expanded CAD and separate model/tool provenance."""
     from .concept import compile_concept_recipe, expand_concept_recipe, export_concept_recipe
+    from .sketch_profile import extract_axial_profile, save_profile_overlay
 
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -211,13 +213,28 @@ def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
     input_copy = out / ("input-sketch.png" if data.startswith(b"\x89PNG") else "input-sketch.jpg")
     input_copy.write_bytes(data)
     try:
-        files, spec = {}, None
+        files, spec, measured_profile, profile_measurement = {}, None, None, None
 
         def construct(recipe):
-            nonlocal files, spec
-            notify("正在用公开的概念装配工具展开图纸尺寸与级数并导出实体")
-            spec = compile_concept_recipe(recipe)
-            files = export_concept_recipe(recipe, out / "model")
+            nonlocal files, spec, measured_profile, profile_measurement
+            if recipe["model_kind"] == "turbofan":
+                notify("正在从原图测量对称机匣轮廓、核心流道与叶片轴向位置")
+                try:
+                    measured_profile = extract_axial_profile(input_copy, recipe)
+                    profile_measurement = {"status": "accepted", "method": measured_profile["method"],
+                                           "fit_origin": measured_profile["fit_origin"],
+                                           "confidence": measured_profile["confidence"]}
+                except ValueError as error:
+                    measured_profile = None
+                    profile_measurement = {"status": "not-measured", "reason": str(error),
+                                           "fallback": "disclosed procedural proportions; appearance not validated"}
+            notify("正在按原图轮廓与叶片位置构建实体并导出")
+            spec = compile_concept_recipe(recipe, profile=measured_profile)
+            if measured_profile is None:
+                files = export_concept_recipe(recipe, out / "model")
+            else:
+                files = export_concept_recipe(recipe, out / "model", profile=measured_profile)
+                files["profile_overlay"] = save_profile_overlay(input_copy, measured_profile, out / "measured-profile-overlay.png")
 
         recipe, metrics = generate_axial_recipe(input_copy, prompt, progress=notify,
                                                 geometry_validator=construct, **kwargs)
@@ -225,16 +242,19 @@ def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
         receipt_path = out / "sketch-receipt.json"
         receipt = {"status": "complete", "input": str(input_copy), "image": image_info,
                    "workflow": "axial_assembly", "recipe": recipe, "spec": spec, "metrics": metrics,
-                   "expanded_axial_recipe": expansion["axial_recipe"],
+                   "expanded_axial_recipe": expansion["axial_recipe"], "measured_profile": measured_profile,
+                   "profile_measurement": profile_measurement,
                    "files": files, "receipt": str(receipt_path), "concept_only": True, "weights_updated": False,
-                   "procedural_tool": {"name": "semantic-axial-concept", "tool_version": 1,
+                   "procedural_tool": {"name": "semantic-axial-concept", "tool_version": 3 if recipe["model_kind"] == "turbofan" else 1,
                                        "neural_reconstruction": False, "recipe_sha256": _digest(recipe),
                                        "expanded_spec_sha256": _digest(spec),
                                        "inferred_defaults": expansion["defaults"],
                                        "constraint_corrections": expansion["corrections"],
                                        "preserved_facts": {key: recipe[key] for key in
                                                            ["length_mm", "diameter_mm", "compressor_stages", "turbine_stages"]},
-                                       "model_supplied_fields": list(recipe)}}
+                                       "model_supplied_fields": list(recipe),
+                                       "image_measurement": profile_measurement,
+                                       "measurement_overrides_unmeasured_proportions": measured_profile is not None}}
         receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         notify("轴系概念装配已生成，模型参数与工具补全规则分别保存")
         return receipt

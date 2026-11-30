@@ -57,7 +57,11 @@ async function showResult(result) {
     key => typeof result.recipe[key] === 'number' && Number.isFinite(result.recipe[key])) ? structuredClone(result.recipe) : undefined;
   $('concept-controls').hidden = !conceptRecipe;
   $('geometry-scope').textContent = conceptRecipe
-    ? '轴向概念装配：保留图纸参数中的尺寸和级数，内部比例与叶型采用公开的概念规则。'
+    ? (result.measured_profile
+      ? (result.profile_measurement?.status === 'accepted'
+        ? '按原图测得的机匣轮廓与级位置构建；完整外观和内部剖视可在上方切换。'
+        : '继承原图轮廓，按所设尺寸与级数重建；修改后的级位置在记录中说明。')
+      : '轴向概念装配：保留图纸尺寸和级数，未测得的轮廓与内部采用概念规则。')
     : '通用草图试验结果：几何导出已通过，请核对尺寸、孔和装配关系。';
   const assumptions = conceptRecipe ? [
     ...(result.recipe.assumptions || []),
@@ -73,7 +77,7 @@ async function showResult(result) {
   }
   $('downloads').replaceChildren();
   const labels = {step:'STEP',glb:'GLB',stl:'STL',model_json:'参数 JSON',bom:'部件清单',report:'验证报告',
-    semantic_recipe:'图纸参数',axial_recipe:'展开配方',constraint_receipt:'补全与约束记录',receipt:'生成记录'};
+    semantic_recipe:'图纸参数',measured_profile:'轮廓测量',profile_overlay:'原图测量对照',axial_recipe:'展开配方',constraint_receipt:'补全与约束记录',receipt:'生成记录'};
   for (const [key, label] of Object.entries(labels)) {
     if (!result.files[key]) continue;
     const a = document.createElement('a'); a.textContent = label; a.href = result.files[key];
@@ -160,42 +164,76 @@ async function initViewer() {
   const THREE = await import('three');
   const {OrbitControls} = await import('/static/vendor/OrbitControls.js');
   const {GLTFLoader} = await import('/static/vendor/GLTFLoader.js');
+  const {RoomEnvironment} = await import('/static/vendor/RoomEnvironment.js');
+  const {mergeVertices} = await import('/static/vendor/BufferGeometryUtils.js');
   const host = $('viewport');
   const renderer = new THREE.WebGLRenderer({antialias:true, alpha:false});
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(0xe8eee9);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(0xe9edf1);
   renderer.localClippingEnabled = true; renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .82;
   host.prepend(renderer.domElement);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 1e8);
+  const perspective = new THREE.PerspectiveCamera(38, 1, 0.001, 1e8);
+  const orthographic = new THREE.OrthographicCamera(-1,1,1,-1,.001,1e8);
+  let camera = perspective, view = 'exterior', aspect = 1;
   const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
-  scene.add(new THREE.HemisphereLight(0xffffff,0x8da892,2.6));
-  const key = new THREE.DirectionalLight(0xffffff,3.1); key.position.set(2,4,3); scene.add(key);
-  const fill = new THREE.DirectionalLight(0xf4f8ff,1.6); fill.position.set(-3,1,-2); scene.add(fill);
-  const grid = new THREE.GridHelper(2,16,0xb1c4b6,0xd1ded3); scene.add(grid);
-  let root, meshEntries = [], size = 1, center = new THREE.Vector3(), modelVersion = 0;
-  const clip = new THREE.Plane(new THREE.Vector3(0,0,-1),0);
+  const room = new RoomEnvironment(), pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(room,.04).texture; room.dispose(); pmrem.dispose();
+  scene.environmentIntensity = .75;
+  scene.add(new THREE.HemisphereLight(0xffffff,0x626d7e,.65));
+  const key = new THREE.DirectionalLight(0xffffff,2); key.position.set(-2,4,3); scene.add(key);
+  const fill = new THREE.DirectionalLight(0xdce7ff,.6); fill.position.set(3,1,-2); scene.add(fill);
+  const grid = new THREE.GridHelper(2,16,0xc0c7d0,0xd8dee5); scene.add(grid);
+  grid.material.transparent = true; grid.material.opacity = .3;
+  let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0;
+  const clips = [new THREE.Plane(new THREE.Vector3(0,-1,0),0), new THREE.Plane(new THREE.Vector3(0,0,-1),0)];
+  const applyCutaway = () => {
+    for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
+      mat.clippingPlanes = $('cutaway').checked && entry.shell ? (view === 'side' ? [clips[1]] : clips) : [];
+      mat.clipIntersection = view !== 'side'; mat.clipShadows = true; mat.needsUpdate = true;
+    }
+  };
   const fit = () => {
     if (!root) return;
+    root.updateMatrixWorld(true); fitPoints = [];
+    for (const {mesh} of meshEntries) {
+      const vertices = mesh.geometry.getAttribute('position');
+      const stride = Math.max(1,Math.floor(vertices.count/700));
+      for (let i = 0; i < vertices.count; i += stride) {
+        fitPoints.push(new THREE.Vector3().fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld));
+      }
+    }
     const bounds = new THREE.Box3().setFromObject(root);
     bounds.getCenter(center);
-    const direction = new THREE.Vector3(-.8,.5,1.4).normalize();
+    camera = ['side','front'].includes(view) ? orthographic : perspective;
+    controls.object = camera;
+    const direction = (view === 'side' ? new THREE.Vector3(0,0,1)
+      : view === 'front' ? new THREE.Vector3(-1,0,0)
+      : new THREE.Vector3(-1.35,.55,1.65)).normalize();
     const right = new THREE.Vector3().crossVectors(direction,camera.up).normalize();
     const up = new THREE.Vector3().crossVectors(right,direction).normalize();
-    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov/2)), tanX = tanY*camera.aspect;
+    const tanY = Math.tan(THREE.MathUtils.degToRad(perspective.fov/2)), tanX = tanY*aspect;
     let distance = 0;
-    for (const x of [bounds.min.x,bounds.max.x]) for (const y of [bounds.min.y,bounds.max.y]) for (const z of [bounds.min.z,bounds.max.z]) {
-      const point = new THREE.Vector3(x,y,z).sub(center), depth = point.dot(direction);
+    let halfWidth = 0, halfHeight = 0;
+    for (const worldPoint of fitPoints) {
+      const point = worldPoint.clone().sub(center), depth = point.dot(direction);
       distance = Math.max(distance,Math.abs(point.dot(right))/tanX+depth,Math.abs(point.dot(up))/tanY+depth);
+      halfWidth = Math.max(halfWidth,Math.abs(point.dot(right)));
+      halfHeight = Math.max(halfHeight,Math.abs(point.dot(up)));
     }
+    const half = Math.max(halfHeight,halfWidth/aspect)*1.16;
+    orthographic.left = -half*aspect; orthographic.right = half*aspect;
+    orthographic.top = half; orthographic.bottom = -half; orthographic.zoom = 1;
     camera.position.copy(center).addScaledVector(direction,distance*1.12);
     camera.near = Math.max(size / 5000, .0001); camera.far = size * 100; camera.updateProjectionMatrix();
     controls.target.copy(center); controls.minDistance = size * .05; controls.maxDistance = size * 12; controls.update();
   };
   $('fit').onclick = fit;
-  $('cutaway').onchange = () => {
-    for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
-      mat.clippingPlanes = $('cutaway').checked ? [clip] : []; mat.clipShadows = true; mat.needsUpdate = true;
-    }
+  $('cutaway').onchange = applyCutaway;
+  for (const preset of ['exterior','section','side','front']) $('view-'+preset).onclick = () => {
+    view = preset; $('cutaway').checked = ['section','side'].includes(view);
+    for (const name of ['exterior','section','side','front']) $('view-'+name).setAttribute('aria-pressed',String(name === view));
+    applyCutaway(); fit();
   };
   $('explode').oninput = () => {
     const amount = Number($('explode').value) / 100;
@@ -212,8 +250,8 @@ async function initViewer() {
     scene.add(root); root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root); center = box.getCenter(new THREE.Vector3());
     size = box.getSize(new THREE.Vector3()).length(); if (!(size > 0)) throw new Error('模型没有可预览的几何实体。');
-    clip.constant = center.z;
-    meshEntries = [];
+    clips[0].constant = center.y; clips[1].constant = center.z;
+    meshEntries = []; fitPoints = [];
     root.traverse(obj => {
       if (!obj.isMesh) return;
       const worldCenter = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3());
@@ -223,16 +261,35 @@ async function initViewer() {
       // Convert world direction to the local frame without including parent translation.
       const worldRotation = obj.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
       direction.applyQuaternion(worldRotation);
-      meshEntries.push({mesh:obj,position:obj.position.clone(),direction});
-      for (const material of [].concat(obj.material)) { material.side = THREE.DoubleSide; material.roughness = .48; }
+      let hierarchyName = '', ancestor = obj;
+      while (ancestor && ancestor !== root) { hierarchyName += ' '+ancestor.name; ancestor = ancestor.parent; }
+      const shell = /casing|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|cover/i.test(hierarchyName);
+      // Weld triangulation duplicates before averaging render normals; CAD files retain their exact faces.
+      if (shell || /spinner|centerbody|drum|blade|rotor|stator/i.test(hierarchyName)) {
+        const oldGeometry = obj.geometry;
+        const smooth = oldGeometry.clone(); smooth.deleteAttribute('normal');
+        obj.geometry = mergeVertices(smooth,1e-6); obj.geometry.computeVertexNormals();
+        smooth.dispose(); oldGeometry.dispose();
+      }
+      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell});
+      for (const material of [].concat(obj.material)) {
+        material.side = THREE.DoubleSide; material.envMapIntensity = .9;
+        // GLTFLoader marks exports without NORMAL as flat; use the normals computed above.
+        if (obj.geometry.hasAttribute('normal')) { material.flatShading = false; material.needsUpdate = true; }
+      }
     });
     grid.scale.setScalar(size); grid.position.copy(center); grid.position.y = box.min.y - size * .02;
-    $('explode').value = 0; $('cutaway').checked = false; $('empty-view').hidden = true; fit();
+    $('explode').value = 0; $('cutaway').checked = view === 'section' || view === 'side';
+    $('empty-view').hidden = true; applyCutaway(); fit();
   };
-  const resize = () => { const width = host.clientWidth, height = host.clientHeight; renderer.setSize(width,height); camera.aspect = width/height; camera.updateProjectionMatrix(); };
+  const resize = () => { const width = host.clientWidth, height = host.clientHeight; renderer.setSize(width,height); aspect = width/height; perspective.aspect = aspect; perspective.updateProjectionMatrix(); fit(); };
   new ResizeObserver(resize).observe(host); resize();
   camera.position.set(2,1.5,2);
   renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene,camera); });
+  // Explicit redraw also permits a reliable local preview capture in a background tab.
+  window.make3dPreview = {capturePng: () => {
+    controls.update(); renderer.render(scene,camera); return renderer.domElement.toDataURL('image/png');
+  }};
 }
 
 try { await initViewer(); }

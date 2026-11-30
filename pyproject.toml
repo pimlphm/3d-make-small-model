@@ -11,7 +11,7 @@ license = {text = "MIT"}
 dependencies = ["gymnasium>=1.0,<2", "trimesh>=4.5,<6", "numpy>=1.26,<3"]
 
 [project.optional-dependencies]
-cad = ["cadquery>=2.8,<3", "Pillow>=11,<13"]
+cad = ["cadquery>=2.8,<3", "Pillow>=11,<13", "scipy>=1.13,<2"]
 
 [project.scripts]
 make3d = "make3d.cli:main"

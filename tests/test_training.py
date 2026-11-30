@@ -123,10 +123,13 @@ class TrainerApiTests(unittest.TestCase):
         # its own interpreter; exercise that same boundary here.
         if os.name == "nt" and os.environ.get("MAKE3D_TRAINER_API_CHILD") != "1":
             environment = dict(os.environ, MAKE3D_TRAINER_API_CHILD="1")
+            # The isolated Windows check measured 110 seconds on its first run
+            # and 24 seconds warm. Allow native-import startup variance while
+            # retaining every trainer API assertion and a finite process bound.
             result = subprocess.run(
                 [sys.executable, "-B", str(Path(__file__).resolve()),
                  "TrainerApiTests.test_installed_trl_and_peft_accept_used_arguments"],
-                env=environment, cwd=ROOT, capture_output=True, text=True, timeout=120,
+                env=environment, cwd=ROOT, capture_output=True, text=True, timeout=240,
                 encoding="utf-8", errors="replace",
             )
             self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])

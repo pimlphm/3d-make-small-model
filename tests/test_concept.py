@@ -43,18 +43,40 @@ def test_coupled_internal_guesses_are_corrected_without_changing_observed_facts(
     assert not changed_fields & {"length_mm", "diameter_mm", "compressor_stages", "turbine_stages", "rear_ratio"}
 
 
+def test_circumferential_stage_confusion_uses_disclosed_minimum_without_rewriting_raw_recipe():
+    source = recipe()
+    source.update(compressor_blade_count=4, turbine_blade_count=8)
+    original = copy.deepcopy(source)
+    expanded = expand_concept_recipe(source)
+    assert source == original == expanded["recipe"]
+    groups = {g["kind"]: g for g in expanded["axial_recipe"]["stage_groups"]}
+    assert groups["compressor"]["stage_count"] == 4
+    assert groups["turbine"]["stage_count"] == 2
+    assert groups["compressor"]["blade_count"] == groups["turbine"]["blade_count"] == 16
+    corrections = {c["field"]: c for c in expanded["corrections"]}
+    assert corrections["compressor_blade_count"]["requested"] == 4
+    assert corrections["compressor_blade_count"]["used"] == 16
+    assert "not axial stage counts" in corrections["compressor_blade_count"]["reason"]
+    cad = compile_concept_recipe(source)
+    rows = [p for p in cad["parts"] if p["operation"] == "airfoil_blade_row" and "rotor" in p["name"]]
+    assert all(p["parameters"]["count"] == 16 for p in rows if p["name"].startswith(("compressor", "turbine")))
+
+
 def test_complete_shells_and_disclosed_defaults_are_in_the_compiled_model():
     cad = compile_concept_recipe(recipe())
-    assert len(cad["parts"]) == 27
-    assert sum(p["parameters"].get("count", 1) for p in cad["parts"]) == 350
+    rows = [p for p in cad["parts"] if p["operation"] == "airfoil_blade_row"]
+    assert len([p for p in rows if p["name"].startswith("compressor_rotor_")]) == 4
+    assert len([p for p in rows if p["name"].startswith("turbine_rotor_")]) == 2
+    assert all(p["parameters"]["count"] == 24 for p in rows if "rotor" in p["name"])
+    assert {"outer_casing", "core_casing", "core_rotor_drum", "inlet_spinner", "inlet_lip"} <= {p["name"] for p in cad["parts"]}
     covers = [p for p in cad["parts"] if p["operation"] == "revolve"]
-    assert len(covers) == 4
-    assert all(p["parameters"]["angle"] == 360 and 0 < p["color"][3] < 1 for p in covers)
+    assert len(covers) >= 4
+    assert all(p["parameters"]["angle"] == 360 and p["color"][3] == 1 for p in covers)
     assert "120-degree cutaway" not in " ".join(cad["assumptions"])
     notes = " ".join(cad["assumptions"])
     assert "preserved exactly" in notes
     assert "not neural reconstruction" in notes
-    assert "full 360-degree solids" in notes
+    assert "full 360-degree solids" in notes.lower()
 
 
 def test_independent_fraction_inputs_compile_at_extremes():

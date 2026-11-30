@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -165,3 +166,28 @@ def test_explicit_generic_workflow_skips_classifier_without_changing_image_gener
         result = build_sketch(sketch(tmp_path), "Build", tmp_path / "out", workflow="cad")
     classify.assert_not_called(); generic.assert_called_once()
     assert result["status"] == "test"
+
+
+def test_real_image_measurements_reach_default_axial_compile_and_export(tmp_path):
+    source = Path(__file__).resolve().parents[1] / "examples/sketch-engine.png"
+    raw = json.loads((source.parent / "generated-engine/semantic-recipe.json").read_text(encoding="utf-8"))
+    seen = {}
+
+    def export(value, output, profile=None):
+        seen["raw_recipe"], seen["profile"] = value, profile
+        output.mkdir(parents=True)
+        model = output / "model.json"; model.write_text(json.dumps(compile_concept_recipe(value, profile=profile)))
+        return {"model_json": str(model)}
+
+    with patch("make3d.axial_sketch._request", return_value=axial_reply(raw)), \
+            patch("make3d.axial_sketch.vision_status", return_value={"vision": True}), \
+            patch("make3d.concept.export_concept_recipe", side_effect=export):
+        result = build_axial_sketch(source, "Honor the actual sketch", tmp_path / "measured")
+    assert seen["raw_recipe"] == raw == result["recipe"]
+    assert seen["profile"] is not None
+    assert result["profile_measurement"]["status"] == "accepted"
+    assert result["measured_profile"]["stations"][-1]["outer_radius"] < .33
+    rows = [p for p in result["spec"]["parts"] if p["name"].startswith("turbine_rotor_") and p["operation"] == "airfoil_blade_row"]
+    assert [round(p["position"][2] / raw["length_mm"], 6) for p in rows] == result["measured_profile"]["blade_bands"]["turbine"]
+    assert result["procedural_tool"]["measurement_overrides_unmeasured_proportions"]
+    assert Path(result["files"]["profile_overlay"]).is_file()

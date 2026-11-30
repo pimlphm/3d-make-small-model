@@ -37,6 +37,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         return {"files": files, "spec": receipt.get("spec"), "metrics": receipt.get("metrics", {}),
                 "recipe": receipt.get("recipe"), "workflow": receipt.get("workflow"),
                 "procedural_tool": receipt.get("procedural_tool"), "parent_job": receipt.get("parent_job"),
+                "measured_profile": receipt.get("measured_profile"),
+                "profile_measurement": receipt.get("profile_measurement"),
                 "concept_only": True, "weights_updated": False}
 
     # Reload completed runs from this output root so reopening the Studio is inexpensive.
@@ -190,26 +192,36 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                                           export_concept_recipe, validate_concept_recipe)
                     recipe = validate_concept_recipe(body.get("recipe"))
                     parent_job = body.get("parent_job")
+                    inherited_profile = None
                     if parent_job is not None:
                         if not isinstance(parent_job, str) or not 1 <= len(parent_job) <= 96:
                             raise ValueError("Invalid parent job identifier.")
                         with lock:
                             if parent_job not in jobs:
                                 raise ValueError("Parent modeling job does not exist in this Studio.")
+                            if recipe["model_kind"] == "turbofan":
+                                inherited_profile = jobs[parent_job].get("result", {}).get("measured_profile")
+                    if inherited_profile is not None:
+                        from .sketch_profile import adapt_profile_for_recipe
+                        inherited_profile = adapt_profile_for_recipe(inherited_profile, recipe)
                     job_dir.mkdir()
 
                     def function(progress):
                         progress("正在根据整体尺寸与级数重新生成概念装配")
-                        spec = compile_concept_recipe(recipe)
+                        spec = compile_concept_recipe(recipe, profile=inherited_profile)
                         expansion = expand_concept_recipe(recipe)
-                        files = export_concept_recipe(recipe, job_dir / "model")
+                        files = (export_concept_recipe(recipe, job_dir / "model", profile=inherited_profile)
+                                 if inherited_profile is not None else export_concept_recipe(recipe, job_dir / "model"))
                         receipt_path = job_dir / "sketch-receipt.json"
                         receipt = {
                             "status": "complete", "workflow": "axial_assembly", "recipe": recipe,
                             "expanded_axial_recipe": expansion["axial_recipe"], "spec": spec, "files": files,
+                            "measured_profile": inherited_profile,
+                            "profile_measurement": {"status": "inherited-from-parent-and-adapted",
+                                                    "parent_job": parent_job} if inherited_profile is not None else None,
                             "metrics": {"source": "user-edited-concept-recipe", "weights_updated": False,
                                         "interpretation": "根据你设置的整体尺寸与级数重新生成的概念装配。"},
-                            "procedural_tool": {"name": "semantic-machine-concept", "tool_version": 1,
+                            "procedural_tool": {"name": "semantic-machine-concept", "tool_version": 3 if recipe["model_kind"] == "turbofan" else 1,
                                                 "neural_reconstruction": False,
                                                 "inferred_defaults": expansion["defaults"],
                                                 "constraint_corrections": expansion["corrections"],

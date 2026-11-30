@@ -227,3 +227,44 @@ def test_invalid_concept_or_missing_parent_is_rejected_before_export(studio, mon
     assert request(studio, "/api/rebuild-concept", {"recipe": invalid})[0] == 400
     assert request(studio, "/api/rebuild-concept", {"recipe": concept_recipe(), "parent_job": "../outside"})[0] == 400
     assert calls == []
+
+
+def test_semantic_edit_inherits_image_contours_and_marks_changed_counts(tmp_path, monkeypatch):
+    from pathlib import Path
+    from make3d.sketch_profile import extract_axial_profile
+    root = Path(__file__).resolve().parents[1]
+    recipe = json.loads((root / "examples/generated-engine/semantic-recipe.json").read_text(encoding="utf-8"))
+    profile = extract_axial_profile(root / "examples/sketch-engine.png", recipe)
+    parent = tmp_path / "image-parent"; parent.mkdir()
+    (parent / "sketch-receipt.json").write_text(json.dumps({"status": "complete", "recipe": recipe,
+        "measured_profile": profile, "spec": {"name": "Measured"}, "files": {}}), encoding="utf-8")
+    exported = []
+
+    def export(value, output, profile=None):
+        exported.append(profile)
+        output.mkdir(parents=True)
+        path = output / "measured-sketch-profile.json"
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        return {"measured_profile": str(path)}
+
+    monkeypatch.setattr("make3d.concept.export_concept_recipe", export)
+    monkeypatch.setattr("make3d.studio.build_sketch", lambda *a, **k: pytest.fail("A parameter edit cannot call the model"))
+    server = create_studio(tmp_path, 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+    try:
+        edited = {**recipe, "length_mm": 1800, "diameter_mm": 900, "compressor_stages": 2, "turbine_stages": 1}
+        status, _, body = request(server, "/api/rebuild-concept", {"recipe": edited, "parent_job": "image-parent"})
+        assert status == 202
+        job = completed_job(server, json.loads(body)["id"])
+        assert job["status"] == "complete"
+        result = job["result"]
+        assert result["profile_measurement"]["status"] == "inherited-from-parent-and-adapted"
+        assert result["measured_profile"]["stations"] == profile["stations"]
+        assert result["measured_profile"]["image"]["sha256"] == profile["image"]["sha256"]
+        assert result["measured_profile"]["normalization"]["length_mm"] == 1800
+        assert len(exported[0]["blade_bands"]["compressor"]) == 2
+        assert len(exported[0]["blade_bands"]["turbine"]) == 1
+        assert "user-count-edit" in exported[0]["blade_evidence"]["compressor"]["method"]
+        assert request(server, result["files"]["measured_profile"])[0] == 200
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=2)

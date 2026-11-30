@@ -44,13 +44,17 @@
       }
     },
     "sketch_engine_pipeline_verified": true,
-    "engine_solid_count": 246,
+    "engine_solid_count": 251,
     "semantic_fidelity_scope": [
       "Annotated overall length",
       "Annotated overall diameter",
       "Compressor rotor-stage count",
       "Turbine rotor-stage count"
     ],
-    "arbitrary_sketch_fidelity_verified": false
+    "arbitrary_sketch_fidelity_verified": false,
+    "automatic_contour_measurement_verified": true,
+    "four_view_presets_verified": true,
+    "outer_side_silhouette_iou": 0.993924,
+    "outer_side_silhouette_metric_scope": "One normalized synthetic clean section; not overall 3D accuracy"
   }
 }

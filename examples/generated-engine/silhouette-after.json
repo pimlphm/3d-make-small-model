@@ -1,0 +1,18 @@
+{
+  "label": "after",
+  "metric_scope": "normalized external side silhouette only; independently sampled bilateral image contour versus actual exported mesh projection",
+  "image_sha256": "0e2bd3243352d3fa9dd8e322bc3f11c3656a3f02b4bf09b038e8f99e7aa39d06",
+  "mesh_sha256": "a08e7c007d26f38989e15482e179dfa4fa5fc3c0f674e7d27d8265bc21d12eab",
+  "silhouette_iou": 0.993924,
+  "mean_radial_error_fraction_of_R": 0.004695,
+  "p95_radial_error_fraction_of_R": 0.013675,
+  "normalization": {
+    "length_mm": 2400.0,
+    "diameter_mm": 1200.0,
+    "drawing_pixel_length_diameter_ratio": 2.502315,
+    "annotated_length_diameter_ratio": 2.0
+  },
+  "profile_fit_origin": "automatic-image-measurement",
+  "general_3d_accuracy_claim": false,
+  "overlay": "silhouette-after.png"
+}

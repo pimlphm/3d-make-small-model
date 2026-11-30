@@ -2,7 +2,8 @@
 
 This module interprets data, never model-generated Python. Lengths are millimetres
 and the default rotation axis of cylinders, profiles and blade rows is Z. Blade
-sections are illustrative closed polygons, not an aerodynamic design standard.
+sections are illustrative polygons or cambered lofts, not an aerodynamic design
+standard.
 """
 from __future__ import annotations
 
@@ -48,6 +49,15 @@ PARAMETER_SCHEMAS = {
                      "height": _POSITIVE}),
     "revolve": _params({"profile": _PROFILE, "angle": _number_schema(1, 360)}),
     "extrude": _params({"polygon": _PROFILE, "height": _POSITIVE}),
+    "airfoil_blade_row": _params({"root_radius": _POSITIVE, "tip_radius": _POSITIVE,
+                          "root_chord": _POSITIVE, "tip_chord": _POSITIVE,
+                          "thickness_ratio": _number_schema(.025, .3),
+                          "camber_ratio": _number_schema(-.15, .15),
+                          "stagger_root_deg": _number_schema(-75, 75),
+                          "stagger_tip_deg": _number_schema(-75, 75),
+                          "sweep": _number_schema(-MAX_DIMENSION, MAX_DIMENSION),
+                          "lean": _number_schema(-MAX_DIMENSION, MAX_DIMENSION),
+                          "count": {"type": "integer", "minimum": 2, "maximum": 120}}),
     "blade_row": _params({"root_radius": _POSITIVE, "tip_radius": _POSITIVE,
                           "chord": _POSITIVE, "thickness": _POSITIVE,
                           "twist_deg": _number_schema(-75, 75),
@@ -187,17 +197,19 @@ def validate_cad(spec: Any) -> dict:
             raise ValueError("tube inner_radius must be smaller than outer_radius")
         if operation == "cone" and max(p["radius_bottom"], p["radius_top"]) <= 0:
             raise ValueError("A cone must have at least one positive radius")
-        if operation == "blade_row":
+        if operation in ("blade_row", "airfoil_blade_row"):
             if p["root_radius"] >= p["tip_radius"]:
                 raise ValueError("blade tip_radius must exceed root_radius")
-            if p["thickness"] > p["chord"] * 0.5:
+            if operation == "blade_row" and p["thickness"] > p["chord"] * 0.5:
                 raise ValueError("blade thickness must be no more than half its chord")
-        count = p["count"] if operation == "blade_row" else 1
+            if operation == "airfoil_blade_row" and max(p["root_chord"], p["tip_chord"]) > (p["tip_radius"] - p["root_radius"]) * 5:
+                raise ValueError("airfoil chord exceeds five times the radial span")
+        count = p["count"] if operation in ("blade_row", "airfoil_blade_row") else 1
         budget += count
         if budget > MAX_SOLIDS:
             raise ValueError(f"Expanded solid budget exceeds {MAX_SOLIDS}")
         for index in range(count):
-            expanded_name = f"{part_name}_{index:03d}" if operation == "blade_row" else part_name
+            expanded_name = f"{part_name}_{index:03d}" if operation in ("blade_row", "airfoil_blade_row") else part_name
             if expanded_name in expanded_names:
                 raise ValueError("Expanded blade names collide with other part names")
             expanded_names.add(expanded_name)
@@ -254,6 +266,43 @@ def _blade(cq, p):
     return cq.Solid.makeLoft(wires, ruled=False)
 
 
+def _airfoil_blade(cq, p):
+    """Loft closed cambered sections with independent spanwise stagger and sweep.
+
+    A cosine-spaced NACA-like thickness law and parabolic camber line are
+    illustrative geometric primitives. They do not constitute a designed or
+    validated aerodynamic blade. Five radial sections retain true B-rep faces.
+    The small finite trailing-edge thickness avoids degenerate export triangles.
+    """
+    wires = []
+    samples = [(.5 - .5 * math.cos(math.pi * i / 20)) for i in range(21)]
+    for t in (0, .25, .5, .75, 1):
+        radius = p["root_radius"] + t * (p["tip_radius"] - p["root_radius"])
+        chord = p["root_chord"] + (p["tip_chord"] - p["root_chord"]) * t
+        angle = math.radians(p["stagger_root_deg"] + (p["stagger_tip_deg"] - p["stagger_root_deg"]) * t)
+        ca, sa = math.cos(angle), math.sin(angle)
+        def point(u, side):
+            # Camber tangent rotates the local thickness normal with the chord.
+            m = p["camber_ratio"]
+            yc = 4 * m * u * (1 - u)
+            dy = 4 * m * (1 - 2 * u)
+            theta = math.atan(dy)
+            yt = 5 * p["thickness_ratio"] * (.2969 * math.sqrt(u) - .126 * u - .3516 * u * u + .2843 * u ** 3 - .1015 * u ** 4)
+            # Leave the leading edge singularity behind a tiny rounded nose.
+            axial = (u - .5 - side * yt * math.sin(theta)) * chord
+            tangent = (yc + side * yt * math.cos(theta)) * chord
+            return cq.Vector(tangent * ca + axial * sa + p["lean"] * t * t,
+                             radius,
+                             axial * ca - tangent * sa + p["sweep"] * t * t)
+        upper = [point(u, 1) for u in samples]
+        lower = [point(u, -1) for u in reversed(samples)]
+        edges = [cq.Edge.makeSpline(upper), cq.Edge.makeLine(upper[-1], lower[0]),
+                 cq.Edge.makeSpline(lower)]
+        # Both splines meet at the same leading-edge point.
+        wires.append(cq.Wire.assembleEdges(edges))
+    return cq.Solid.makeLoft(wires, ruled=False)
+
+
 def build_cad(spec: dict) -> list[BuiltPart]:
     """Build independently named valid B-rep solids in millimetres."""
     import cadquery as cq
@@ -276,6 +325,8 @@ def build_cad(spec: dict) -> list[BuiltPart]:
             shape = cq.Workplane("XZ").polyline(p["profile"]).close().revolve(p["angle"], (0, 0), (0, 1)).val()
         elif op == "extrude":
             shape = cq.Workplane("XY").polyline(p["polygon"]).close().extrude(p["height"]).val()
+        elif op == "airfoil_blade_row":
+            shape = _airfoil_blade(cq, p)
         else:
             shape = _blade(cq, p)
         for cutter in part.get("cuts", []):
@@ -290,7 +341,7 @@ def build_cad(spec: dict) -> list[BuiltPart]:
                 raise ValueError(f"{part['name']} cutter did not remove any material")
         if not shape.isValid() or len(shape.Solids()) != 1 or shape.Volume() <= 1e-8:
             raise ValueError(f"{part['name']} did not produce one valid positive-volume solid")
-        count = p["count"] if op == "blade_row" else 1
+        count = p["count"] if op in ("blade_row", "airfoil_blade_row") else 1
         for index in range(count):
             instance = shape.rotate((0, 0, 0), (0, 0, 1), index * 360 / count) if count > 1 else shape
             for angle, axis in zip(part["rotation"], [(1, 0, 0), (0, 1, 0), (0, 0, 1)]):

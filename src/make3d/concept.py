@@ -135,6 +135,12 @@ def expand_concept_recipe(recipe: dict) -> dict:
     shaft_ratio = project("shaft_ratio", .01, min(.14, core_ratio * .28), "Keep the unmeasured shaft and rotor roots inside the core")
     wall, core, shaft = radius * .012, radius * core_ratio, radius * shaft_ratio
     kind = recipe["model_kind"]
+    circumferential = {key: recipe[key] for key in
+                       ("fan_blade_count", "compressor_blade_count", "turbine_blade_count")}
+    if kind == "turbofan":
+        for key in circumferential:
+            circumferential[key] = project(key, 16, 64,
+                "Circumferential blade counts are unmeasured concept estimates, not axial stage counts; use the disclosed 16-blade concept minimum")
     groups = []
 
     if kind == "turbofan":
@@ -147,7 +153,7 @@ def expand_concept_recipe(recipe: dict) -> dict:
                        "start_z": fan_z, "end_z": fan_z,
                        "root_radius": max(shaft * 1.6, core * .45),
                        "tip_radius": radius * .90, "tip_radius_end": radius * .90,
-                       "blade_count": recipe["fan_blade_count"]})
+                       "blade_count": circumferential["fan_blade_count"]})
     elif kind == "axial_compressor":
         comp_start = project("compressor_start_fraction", .10, .55, "Reserve an inlet region")
         comp_end = project("compressor_end_fraction", comp_start + .15, .90, "Provide an ordered nonzero compressor interval")
@@ -163,14 +169,14 @@ def expand_concept_recipe(recipe: dict) -> dict:
                        "start_z": length * comp_start, "end_z": length * comp_end,
                        "root_radius": max(shaft * 1.8, tip * .46),
                        "tip_radius": tip, "tip_radius_end": tip * .88,
-                       "blade_count": recipe["compressor_blade_count"]})
+                       "blade_count": circumferential["compressor_blade_count"]})
     if recipe["turbine_stages"]:
         tip = core - wall * 2.4
         groups.append({"name": "turbine", "kind": "turbine", "stage_count": recipe["turbine_stages"],
                        "start_z": length * turbine_start, "end_z": length * turbine_end,
                        "root_radius": max(shaft * 1.8, tip * .52),
                        "tip_radius": tip, "tip_radius_end": core - wall * 1.8,
-                       "blade_count": recipe["turbine_blade_count"]})
+                       "blade_count": circumferential["turbine_blade_count"]})
     source_hash = hashlib.sha256(_bytes(recipe)).hexdigest()
     defaults = [
         "Maximum external radius is supplied diameter/2; wall thickness is 1.2% of that radius.",
@@ -180,6 +186,17 @@ def expand_concept_recipe(recipe: dict) -> dict:
         "Rotor root radii clear the shaft; chord, twist, thickness, hubs, guide rows and centerbodies use the public axial-tool rules.",
         "All casing and combustion-wall revolutions are full 360-degree solids. GLB transparency reveals the interior without removing casing geometry.",
     ]
+    if kind == "turbofan":
+        defaults = [
+            "Profiled engine v3 uses measured normalized casing/core contours and opposing blade-edge row centers when available. Missing contours/positions use explicitly procedural concept defaults; this does not establish resemblance to an unseen drawing.",
+            "Maximum external radius is the supplied D/2. Shape-preserving sampled contour interpolation retains supplied profile anchors. Annotated L and D establish independent physical scales even if drawing pixels have a different aspect ratio.",
+            "Outer wall is min(1.8% maximum radius, 0.6% length); core wall is 72% of that. The inlet lip thickens inward. No shell transparency or permanent physical cutaway is used by this backend.",
+            "Missing hub/rotor drum, shaft, spinner, disk, liner, dome, and tail geometry uses disclosed procedural rules. Local root/shaft feasibility limits preserve measured casings, axial centers and requested stage counts.",
+            "Blade airfoils use five cambered spanwise loft sections with illustrative 9.5% thickness/chord, stagger, twist and sweep; one assumed guide row precedes each rotor row. These sections are not recovered from the longitudinal drawing.",
+            "Unmeasured circumferential blade-count estimates below16 use a disclosed 16-blade concept minimum; the original model values are retained in semantic-recipe.json and every count correction is recorded. Axial rotor-stage counts are never changed.",
+            "Expanded axial recipe fractions record feasible fallback guesses; measured row centers override those guesses without rewriting the raw semantic recipe. Exported casings are complete full-circle solids; display clipping is a viewer operation.",
+            "The geometry is a visual concept. Combustor internals, penetrations and passages are not engineered or verified for CFD/manufacture.",
+        ]
     assumptions = recipe["assumptions"] + [
         f"Semantic concept recipe SHA256 {source_hash}. Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly.",
         f"Unmeasured internal proportions underwent {len(corrections)} feasibility projections; see constraint-receipt.json for requested/used values.",
@@ -192,9 +209,33 @@ def expand_concept_recipe(recipe: dict) -> dict:
     return {"recipe": recipe, "axial_recipe": axial, "corrections": corrections, "defaults": defaults}
 
 
-def compile_concept_recipe(recipe: dict) -> dict:
+def compile_concept_recipe(recipe: dict, profile: dict | None = None) -> dict:
     """Compile typed source facts into the bounded CAD language with full casings."""
     expanded = expand_concept_recipe(recipe)
+    if profile is not None:
+        if expanded["recipe"]["model_kind"] != "turbofan":
+            raise ValueError("Measured image contour integration currently supports turbofan concepts only")
+        from .sketch_profile import validate_profile
+        validate_profile(profile, expanded["recipe"])
+    if expanded["recipe"]["model_kind"] == "turbofan":
+        from .engine_geometry import compile_engine_geometry
+        working = dict(expanded["recipe"])
+        dimensions = expanded["axial_recipe"]["dimensions"]
+        working["shaft_ratio"] = dimensions["shaft_radius"] / dimensions["front_radius"]
+        for group in expanded["axial_recipe"]["stage_groups"]:
+            working[group["kind"] + "_blade_count"] = group["blade_count"]
+            if group["kind"] in {"compressor", "turbine"}:
+                working[group["kind"] + "_start_fraction"] = group["start_z"] / working["length_mm"]
+                working[group["kind"] + "_end_fraction"] = group["end_z"] / working["length_mm"]
+        cad = compile_engine_geometry(working, profile=profile)
+        cad["assumptions"] += [
+            "Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly from the original semantic recipe.",
+            "The expanded axial recipe records feasibility projections; the profiled engine backend supplies the final geometry. Image-measured row centers and contours override unmeasured semantic proportion guesses when available.",
+            "This is not neural reconstruction or a trained replacement model. Full 360-degree solids are exported; viewer section controls only change their display.",
+        ]
+        if profile is not None:
+            cad["assumptions"].append("Measured sketch profile SHA256 " + hashlib.sha256(_bytes(profile)).hexdigest() + "; see measured-sketch-profile.json for source image, automatic measurements, confidence and limitations.")
+        return validate_cad(cad)
     cad = compile_axial_recipe(expanded["axial_recipe"])
     shell_names = {"outer_cover", "core_cover", "combustor_outer_wall", "combustor_inner_wall"}
     for part in cad["parts"]:
@@ -212,29 +253,40 @@ def compile_concept_recipe(recipe: dict) -> dict:
     return validate_cad(cad)
 
 
-def export_concept_recipe(recipe: dict, output_dir: str | Path) -> dict[str, str]:
+def export_concept_recipe(recipe: dict, output_dir: str | Path, profile: dict | None = None) -> dict[str, str]:
     """Export actual CAD plus source facts, expanded recipe and correction receipt."""
     from .cad import export_cad
     expanded = expand_concept_recipe(recipe)
-    cad = compile_concept_recipe(expanded["recipe"])
+    cad = compile_concept_recipe(expanded["recipe"], profile=profile)
     files = export_cad(cad, output_dir)
     folder = Path(files["model_json"]).parent
     artifacts = {"semantic_recipe": ("semantic-recipe.json", expanded["recipe"]),
                  "axial_recipe": ("expanded-axial-recipe.json", expanded["axial_recipe"])}
+    if profile is not None:
+        artifacts["measured_profile"] = ("measured-sketch-profile.json", profile)
     for key, (filename, value) in artifacts.items():
         path = folder / filename
         payload = _bytes(value)
         _write_sidecar(path, payload)
         files[key] = str(path)
-    receipt = {"tool": "semantic-machine-concept", "tool_version": 1,
+    profiled_backend = expanded["recipe"]["model_kind"] == "turbofan"
+    receipt = {"tool": "semantic-machine-concept", "tool_version": 3 if profiled_backend else 1,
                "source_recipe_sha256": hashlib.sha256(_bytes(expanded["recipe"])).hexdigest(),
                "axial_recipe_sha256": hashlib.sha256(_bytes(expanded["axial_recipe"])).hexdigest(),
                "source_recipe": "semantic-recipe.json", "expanded_axial_recipe": "expanded-axial-recipe.json",
                "corrections": expanded["corrections"], "procedural_defaults": expanded["defaults"],
                "preserved_observations": {key: expanded["recipe"][key] for key in
                    ("length_mm", "diameter_mm", "compressor_stages", "turbine_stages")},
-               "preserved_rear_radius_ratio": expanded["recipe"]["rear_ratio"],
-               "cad_postprocessing": "Covers and combustor walls changed from axial-tool visualization cutaways to full 360-degree solids with transparent GLB materials.",
+               "requested_rear_radius_ratio": expanded["recipe"]["rear_ratio"],
+               "effective_rear_radius_ratio": profile["stations"][-1]["outer_radius"] if profile is not None else expanded["recipe"]["rear_ratio"],
+               "correction_scope": "Fallback semantic proportions; accepted image contours and measured blade centers override unmeasured proportion guesses.",
+               "cad_postprocessing": ("Profiled engine geometry with full casing solids; viewer section controls do not remove exported material."
+                                      if profiled_backend else "Covers and combustor walls changed from axial-tool visualization cutaways to full 360-degree solids with transparent GLB materials."),
+               "geometry_backend": "profiled-engine-v3" if profiled_backend else "legacy-axial-v1",
+               "expanded_axial_recipe_role": "feasibility projection for fallback dimensions/positions; not the final geometry specification" if profiled_backend else "final axial geometry recipe",
+               "measured_profile": "measured-sketch-profile.json" if profile is not None else None,
+               "measured_profile_sha256": hashlib.sha256(_bytes(profile)).hexdigest() if profile is not None else None,
+               "profile_overrides_unmeasured_guesses": profile is not None,
                "feature_count": len(cad["parts"]),
                "expanded_solids": sum(p["parameters"].get("count", 1) for p in cad["parts"]),
                "general_neural_reconstruction": False, "engineering_design_verified": False,

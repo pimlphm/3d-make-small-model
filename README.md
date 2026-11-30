@@ -23,15 +23,19 @@ make3d sketch examples\sketch-engine.png "按草图生成概念装配，保留�
 
 `examples/sketch-engine.png` 和 `examples/sketch-bracket.png` 是独立创作的合成测试线稿。默认流程由同一个本地视觉模型根据图片选择工具：轴向旋转机械使用紧凑参数配方，其他物体使用通用 CAD 操作。轴系工具按公开规则展开重复部件，原始模型配方、展开后的 CAD 和程序补全假设分别保存。参数 JSON 可通过工作室修改重建，或用 `make3d cad <model.json> --out <folder>` 重新导出。`--workflow cad` 与 `--workflow axial` 可明确选择路径。
 
-## 已验证的发动机示例
+## 发动机：完整外观与内部剖视
 
-同一份 9B 语言 GGUF 加同源视觉投影器，通过本地 Ollama 读取 [示例草图](examples/sketch-engine.png)，提出 **2400 mm 总长、1200 mm 直径、4 级压气机和 2 级涡轮**。公开的参数化工具展开为 **27 个特征组、246 个实体**，完整壳体保留 360° 几何。STEP 重读保留实体数量和体积，GLB 重读保留 246 个部件。整条本地 HTTP 流程用时约 204 秒，配方首次生成即通过验证。
+工作室可一键切换完整外观、内部剖视、正交侧视和进气口前视。新版根据原图测量机匣轮廓、核心轮廓与轴向级位置，并补全连续鼓筒、曲面叶片及概念燃烧室；原有直锥管示例未通过视觉核对，已由新版替换。
 
-![本地模型读取草图后，由参数化工具展开的发动机概念装配](examples/generated-engine/preview.png)
+![完整外观](examples/generated-engine/exterior.png)
 
-[STEP 实体装配](examples/generated-engine/model.step) · [GLB](examples/generated-engine/model.glb) · [模型读取的图纸参数](examples/generated-engine/semantic-recipe.json) · [实际推理记录](examples/generated-engine/inference.json) · [约束修正](examples/generated-engine/constraint-receipt.json) · [几何验证](examples/generated-engine/validation.json)
+![内部剖视](examples/generated-engine/cutaway.png)
 
-图像识别与几何构造分别记录。内部比例、叶型、导叶与未画出的细节采用已披露的概念规则；这份合成线稿示例不代表任意手绘实拍的还原率，也不构成气动、强度或制造验证。
+同一份 9B 语言 GGUF 加同源视觉投影器，通过本地 Ollama 重新读取[示例草图](examples/sketch-engine.png)，提出 **2400 mm 总长、1200 mm 直径、4 级压气机和 2 级涡轮**。本次真实图片调用、图像测量和 CAD 导出总耗时约 **165 秒**，原始输出与补全规则分别保存。导出的 251 个实体通过 STEP 和 GLB 回读验证；实体数量仅说明导出完整性。
+
+按各自总长与最大半径归一化后，实际网格的外侧轮廓 IoU 从 **0.8675 提升到 0.9939**，平均径向误差从 **0.1166R 降至 0.0047R**。这些数值只比较此合成线稿的外侧投影，不能当作整体 3D 精度或任意草图成功率。内部鼓筒、叶型与未画出的结构仍采用已披露的概念规则。
+
+[STEP](examples/generated-engine/model.step) · [GLB](examples/generated-engine/model.glb) · [原图测量叠图](examples/generated-engine/profile-overlay.png) · [轮廓误差](examples/generated-engine/silhouette-after.json) · [实际推理](examples/generated-engine/inference.json) · [完整验证范围与复现](docs/engine-resemblance.md)
 
 通用 CAD 草图路径仍为实验功能。留出的支架草图被正确分到通用工具，但模型曾将孔生成正圆柱、把 L 形截面生成矩形，因此该结果未通过草图忠实度检查。能导出有效 STEP 仅证明实体有效；复杂通用草图仍需人工核对。
 

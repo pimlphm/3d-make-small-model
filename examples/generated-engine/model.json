@@ -1,53 +1,489 @@
 {
   "assumptions": [
-    "The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.",
-    "The combustor is an annular ring between the compressor and turbine sections.",
-    "Bypass duct surrounds the core flow path.",
-    "Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).",
-    "Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.",
-    "The nozzle is at the very rear exit.",
-    "Semantic concept recipe SHA256 f702b40aacd1ad354b6d5d8a02547d1cfe57f0bea784e6567637d5a092d50534. Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly.",
-    "Unmeasured internal proportions underwent 2 feasibility projections; see constraint-receipt.json for requested/used values.",
-    "This is a parameterized mechanical concept generator controlled by extracted facts. Hidden internals, proportions and blade profiles are procedural assumptions, not neural reconstruction or engineering verification.",
-    "Procedural axial assembly tool v1; source recipe SHA256 bda7250993a0b9bde8913449b96bbf0aca69d4ef91280f094b505fcff1949db6.",
-    "The caller supplies machine category, global dimensions, stage counts, axial intervals, radii and blade counts; the compiler expands only those groups.",
-    "External cover is a straight radial taper between supplied front/rear radii. Concept compiler overrides both covers to full 360-degree solids; transparent preview materials expose the interior.",
-    "Blade chord is min(45% radial span, 8% total length, 45% stage pitch); thickness is 7% chord. Centers at the axial ends are padded inward by 55% chord. Twist and sweep are illustrative tool defaults, not inferred aerodynamic design.",
-    "Compressor and turbine groups receive one illustrative guide row per rotor, with opposite twist and four additional blades (capped at 64). These guide rows are procedural assumptions.",
-    "Hubs, shaft axial span, inlet spinner, outlet centerbody and core cover extents are procedurally inferred proportions. No unseen dimensions are measured from an image by this compiler.",
-    "A turbofan with separated compressor and turbine groups receives two illustrative annular combustor walls in the gap. Other machine categories do not receive these walls.",
-    "This is a conceptual assembly. Bearings, cooling, seals, true blade airfoils, assembly interference, tolerances, loads, fluid performance and manufacturing suitability are not verified.",
-    "All cover and combustor-wall geometry is complete around 360 degrees. A preview transparency setting does not remove physical casing material."
+    "Compressor has 4 axial rows.",
+    "Turbine has 2 axial rows.",
+    "Profiled engine geometry v3: supplied length, maximum diameter, stage counts and blade counts are retained exactly.",
+    "Normalized sketch contour stations and row centers constrain meridional geometry when supplied. Missing contours and centerbody proportions use disclosed procedural defaults, not measured hidden geometry.",
+    "External and core casing profiles use shape-preserving piecewise cubic samples. Closed full-circle B-reps remain complete; the viewer alone clips selected casing meshes for cutaway inspection.",
+    "Wall thickness is min(1.8% maximum radius, 0.6% length); core walls are 72% of that wall. The inlet lip thickens inward without increasing the supplied maximum diameter.",
+    "The continuous rotor drum, connecting shaft, fan disk, rounded spinner, liner walls, annular dome and exhaust centerbody are assumed concept geometry. Unmeasured shaft and drum radii are limited to fit the narrowest local core rotor passage.",
+    "Blade sections use a cambered NACA-like thickness law with five spanwise loft sections, 9.5% thickness/chord, illustrative stagger, twist and sweep. No aerodynamic design or manufacturing performance is certified.",
+    "Each supplied compressor/turbine rotor row receives one assumed upstream counter-staggered guide row, with four extra vanes capped at 64. These guide rows are not extra inferred rotor stages.",
+    "Colors distinguish components; they do not assert materials. Hidden passages, fuel injectors, bearings, cooling, clearance, loads and assembly interference require separate engineering design.",
+    "Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly from the original semantic recipe.",
+    "The expanded axial recipe records feasibility projections; the profiled engine backend supplies the final geometry. Image-measured row centers and contours override unmeasured semantic proportion guesses when available.",
+    "This is not neural reconstruction or a trained replacement model. Full 360-degree solids are exported; viewer section controls only change their display.",
+    "Measured sketch profile SHA256 9ac766264ba20dc2e8750e226473793adfed28425f3cd11ab192dd20ab9f3299; see measured-sketch-profile.json for source image, automatic measurements, confidence and limitations."
   ],
-  "name": "Concept_Turbofan_Longitudinal_Section",
+  "name": "Concept_Turbofan_2400x1200",
   "parts": [
     {
       "color": [
-        0.62,
-        0.69,
-        0.77,
-        0.15
+        0.24,
+        0.3,
+        0.37,
+        1.0
       ],
-      "name": "outer_cover",
+      "name": "outer_casing",
       "operation": "revolve",
       "parameters": {
         "angle": 360.0,
         "profile": [
           [
-            592.8,
+            472.2222,
             0.0
+          ],
+          [
+            510.15623437499994,
+            44.9586
+          ],
+          [
+            552.0833250000001,
+            89.9172
+          ],
+          [
+            586.024303125,
+            134.8758
           ],
           [
             600.0,
-            0.0
+            179.8344
+          ],
+          [
+            598.6927189557313,
+            222.0174
+          ],
+          [
+            595.5879672152835,
+            264.2004
+          ],
+          [
+            591.9113818671939,
+            306.38340000000005
+          ],
+          [
+            588.8886,
+            348.5664
+          ],
+          [
+            588.1546267236346,
+            362.9976
+          ],
+          [
+            587.482406494858,
+            377.4288
+          ],
+          [
+            586.8189330186524,
+            391.86
+          ],
+          [
+            586.1112,
+            406.2912
+          ],
+          [
+            583.3990074059086,
+            454.02479999999997
+          ],
+          [
+            580.4253216635603,
+            501.7584
+          ],
+          [
+            577.5167250894319,
+            549.4920000000001
+          ],
+          [
+            574.9998,
+            597.2256
+          ],
+          [
+            574.2956839332758,
+            614.4318000000001
+          ],
+          [
+            573.6881338591469,
+            631.6379999999999
+          ],
+          [
+            573.0420668554447,
+            648.8442
+          ],
+          [
+            572.2224,
+            666.0504000000001
+          ],
+          [
+            559.5527035310224,
+            801.4806
+          ],
+          [
+            539.2127663941008,
+            936.9108
+          ],
+          [
+            515.2386460601288,
+            1072.341
+          ],
+          [
+            491.66639999999995,
+            1207.7712
+          ],
+          [
+            484.43108533621086,
+            1251.6191999999999
+          ],
+          [
+            476.95728311893384,
+            1295.4672
+          ],
+          [
+            469.19928934218984,
+            1339.3152
+          ],
+          [
+            461.11139999999995,
+            1383.1632
+          ],
+          [
+            458.3978295507502,
+            1397.0394000000001
+          ],
+          [
+            455.5657878108944,
+            1410.9155999999998
+          ],
+          [
+            452.72870216559136,
+            1424.7918
           ],
           [
             450.0,
+            1438.6680000000001
+          ],
+          [
+            440.5252653013764,
+            1489.7316
+          ],
+          [
+            431.42769652478444,
+            1540.7952000000002
+          ],
+          [
+            422.58852948580017,
+            1591.8588
+          ],
+          [
+            413.88899999999995,
+            1642.9224000000002
+          ],
+          [
+            408.49467788831157,
+            1676.7804
+          ],
+          [
+            403.4005171256631,
+            1710.6384
+          ],
+          [
+            397.9950478001831,
+            1744.4964
+          ],
+          [
+            391.66679999999997,
+            1778.3544
+          ],
+          [
+            377.6841234049827,
+            1834.4136
+          ],
+          [
+            360.403289918626,
+            1890.4728
+          ],
+          [
+            342.0875614729562,
+            1946.532
+          ],
+          [
+            325.0002,
+            2002.5911999999998
+          ],
+          [
+            311.1485239474353,
+            2057.5398
+          ],
+          [
+            298.60859709674617,
+            2112.4883999999997
+          ],
+          [
+            284.681021697684,
+            2167.437
+          ],
+          [
+            266.6664,
+            2222.3856
+          ],
+          [
+            261.9254059056843,
+            2232.9318000000003
+          ],
+          [
+            256.19432494957385,
+            2243.478
+          ],
+          [
+            250.1437315186765,
+            2254.0242
+          ],
+          [
+            244.44420000000002,
+            2264.5704
+          ],
+          [
+            227.88455427226637,
+            2298.4278
+          ],
+          [
+            211.97768157534787,
+            2332.2852
+          ],
+          [
+            196.33191809075547,
+            2366.1426
+          ],
+          [
+            180.55560000000003,
             2400.0
           ],
           [
-            442.8,
+            169.75560000000002,
             2400.0
+          ],
+          [
+            185.53191809075545,
+            2366.1426
+          ],
+          [
+            201.17768157534786,
+            2332.2852
+          ],
+          [
+            217.08455427226636,
+            2298.4278
+          ],
+          [
+            233.6442,
+            2264.5704
+          ],
+          [
+            239.3437315186765,
+            2254.0242
+          ],
+          [
+            245.39432494957384,
+            2243.478
+          ],
+          [
+            251.12540590568426,
+            2232.9318000000003
+          ],
+          [
+            255.8664,
+            2222.3856
+          ],
+          [
+            273.881021697684,
+            2167.437
+          ],
+          [
+            287.80859709674615,
+            2112.4883999999997
+          ],
+          [
+            300.3485239474353,
+            2057.5398
+          ],
+          [
+            314.2002,
+            2002.5911999999998
+          ],
+          [
+            331.2875614729562,
+            1946.532
+          ],
+          [
+            349.603289918626,
+            1890.4728
+          ],
+          [
+            366.8841234049827,
+            1834.4136
+          ],
+          [
+            380.86679999999996,
+            1778.3544
+          ],
+          [
+            387.1950478001831,
+            1744.4964
+          ],
+          [
+            392.6005171256631,
+            1710.6384
+          ],
+          [
+            397.69467788831156,
+            1676.7804
+          ],
+          [
+            403.08899999999994,
+            1642.9224000000002
+          ],
+          [
+            411.78852948580015,
+            1591.8588
+          ],
+          [
+            420.6276965247844,
+            1540.7952000000002
+          ],
+          [
+            429.7252653013764,
+            1489.7316
+          ],
+          [
+            439.2,
+            1438.6680000000001
+          ],
+          [
+            441.92870216559135,
+            1424.7918
+          ],
+          [
+            444.7657878108944,
+            1410.9155999999998
+          ],
+          [
+            447.5978295507502,
+            1397.0394000000001
+          ],
+          [
+            450.31139999999994,
+            1383.1632
+          ],
+          [
+            458.39928934218983,
+            1339.3152
+          ],
+          [
+            466.15728311893383,
+            1295.4672
+          ],
+          [
+            473.63108533621084,
+            1251.6191999999999
+          ],
+          [
+            480.86639999999994,
+            1207.7712
+          ],
+          [
+            504.43864606012875,
+            1072.341
+          ],
+          [
+            528.4127663941008,
+            936.9108
+          ],
+          [
+            548.7527035310225,
+            801.4806
+          ],
+          [
+            561.4224,
+            666.0504000000001
+          ],
+          [
+            562.2420668554447,
+            648.8442
+          ],
+          [
+            562.8881338591469,
+            631.6379999999999
+          ],
+          [
+            563.4956839332758,
+            614.4318000000001
+          ],
+          [
+            564.1998000000001,
+            597.2256
+          ],
+          [
+            566.716725089432,
+            549.4920000000001
+          ],
+          [
+            569.6253216635604,
+            501.7584
+          ],
+          [
+            572.5990074059087,
+            454.02479999999997
+          ],
+          [
+            575.3112000000001,
+            406.2912
+          ],
+          [
+            576.0189330186524,
+            391.86
+          ],
+          [
+            576.682406494858,
+            377.4288
+          ],
+          [
+            577.3546267236346,
+            362.9976
+          ],
+          [
+            578.0886,
+            348.5664
+          ],
+          [
+            581.1113818671939,
+            306.38340000000005
+          ],
+          [
+            584.7879672152835,
+            264.2004
+          ],
+          [
+            587.8927189557313,
+            222.0174
+          ],
+          [
+            589.2,
+            179.8344
+          ],
+          [
+            575.224303125,
+            134.8758
+          ],
+          [
+            541.2833250000001,
+            89.9172
+          ],
+          [
+            499.35623437499993,
+            44.9586
+          ],
+          [
+            461.4222,
+            0.0
           ]
         ]
       },
@@ -64,21 +500,535 @@
     },
     {
       "color": [
-        0.82,
-        0.65,
-        0.27,
+        0.37,
+        0.42,
+        0.48,
+        1.0
+      ],
+      "name": "core_casing",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            105.5556,
+            348.5664
+          ],
+          [
+            104.73088125000001,
+            362.9976
+          ],
+          [
+            103.81935,
+            377.4288
+          ],
+          [
+            103.08144374999999,
+            391.86
+          ],
+          [
+            102.7776,
+            406.2912
+          ],
+          [
+            127.95125624999999,
+            454.02479999999997
+          ],
+          [
+            183.33329999999998,
+            501.7584
+          ],
+          [
+            238.71534375,
+            549.4920000000001
+          ],
+          [
+            263.889,
+            597.2256
+          ],
+          [
+            263.58593579576865,
+            614.4318000000001
+          ],
+          [
+            262.8493287887164,
+            631.6379999999999
+          ],
+          [
+            261.93805738730595,
+            648.8442
+          ],
+          [
+            261.111,
+            666.0504000000001
+          ],
+          [
+            254.54551392852173,
+            801.4806
+          ],
+          [
+            247.25032904757487,
+            936.9108
+          ],
+          [
+            241.32992964284057,
+            1072.341
+          ],
+          [
+            238.8888,
+            1207.7712
+          ],
+          [
+            247.56939375,
+            1251.6191999999999
+          ],
+          [
+            266.6667,
+            1295.4672
+          ],
+          [
+            285.76400625,
+            1339.3152
+          ],
+          [
+            294.4446,
+            1383.1632
+          ],
+          [
+            294.4446,
+            1397.0394000000001
+          ],
+          [
+            294.4446,
+            1410.9155999999998
+          ],
+          [
+            294.4446,
+            1424.7918
+          ],
+          [
+            294.4446,
+            1438.6680000000001
+          ],
+          [
+            292.09979356964095,
+            1489.7316
+          ],
+          [
+            285.8769328523759,
+            1540.7952000000002
+          ],
+          [
+            276.99335570892293,
+            1591.8588
+          ],
+          [
+            266.6664,
+            1642.9224000000002
+          ],
+          [
+            256.94372711207114,
+            1676.7804
+          ],
+          [
+            243.3979327672034,
+            1710.6384
+          ],
+          [
+            228.291922038734,
+            1744.4964
+          ],
+          [
+            213.8886,
+            1778.3544
+          ],
+          [
+            190.05350637089782,
+            1834.4136
+          ],
+          [
+            164.93811254619894,
+            1890.4728
+          ],
+          [
+            142.0757624484006,
+            1946.532
+          ],
+          [
+            124.9998,
+            2002.5911999999998
+          ],
+          [
+            113.65674741971054,
+            2057.5398
+          ],
+          [
+            104.4897527027237,
+            2112.4883999999997
+          ],
+          [
+            96.55003163437503,
+            2167.437
+          ],
+          [
+            88.8888,
+            2222.3856
+          ],
+          [
+            87.43496274131925,
+            2232.9318000000003
+          ],
+          [
+            86.05333354783933,
+            2243.478
+          ],
+          [
+            84.70058758043974,
+            2254.0242
+          ],
+          [
+            83.33340000000001,
+            2264.5704
+          ],
+          [
+            75.55740000000002,
+            2264.5704
+          ],
+          [
+            76.92458758043975,
+            2254.0242
+          ],
+          [
+            78.27733354783933,
+            2243.478
+          ],
+          [
+            79.65896274131926,
+            2232.9318000000003
+          ],
+          [
+            81.11280000000001,
+            2222.3856
+          ],
+          [
+            88.77403163437504,
+            2167.437
+          ],
+          [
+            96.71375270272371,
+            2112.4883999999997
+          ],
+          [
+            105.88074741971054,
+            2057.5398
+          ],
+          [
+            117.2238,
+            2002.5911999999998
+          ],
+          [
+            134.2997624484006,
+            1946.532
+          ],
+          [
+            157.16211254619893,
+            1890.4728
+          ],
+          [
+            182.2775063708978,
+            1834.4136
+          ],
+          [
+            206.1126,
+            1778.3544
+          ],
+          [
+            220.51592203873398,
+            1744.4964
+          ],
+          [
+            235.6219327672034,
+            1710.6384
+          ],
+          [
+            249.16772711207113,
+            1676.7804
+          ],
+          [
+            258.8904,
+            1642.9224000000002
+          ],
+          [
+            269.2173557089229,
+            1591.8588
+          ],
+          [
+            278.1009328523759,
+            1540.7952000000002
+          ],
+          [
+            284.32379356964094,
+            1489.7316
+          ],
+          [
+            286.66859999999997,
+            1438.6680000000001
+          ],
+          [
+            286.66859999999997,
+            1424.7918
+          ],
+          [
+            286.66859999999997,
+            1410.9155999999998
+          ],
+          [
+            286.66859999999997,
+            1397.0394000000001
+          ],
+          [
+            286.66859999999997,
+            1383.1632
+          ],
+          [
+            277.98800625,
+            1339.3152
+          ],
+          [
+            258.8907,
+            1295.4672
+          ],
+          [
+            239.79339374999998,
+            1251.6191999999999
+          ],
+          [
+            231.1128,
+            1207.7712
+          ],
+          [
+            233.55392964284056,
+            1072.341
+          ],
+          [
+            239.47432904757486,
+            936.9108
+          ],
+          [
+            246.76951392852172,
+            801.4806
+          ],
+          [
+            253.33499999999998,
+            666.0504000000001
+          ],
+          [
+            254.16205738730594,
+            648.8442
+          ],
+          [
+            255.07332878871637,
+            631.6379999999999
+          ],
+          [
+            255.80993579576864,
+            614.4318000000001
+          ],
+          [
+            256.113,
+            597.2256
+          ],
+          [
+            230.93934374999998,
+            549.4920000000001
+          ],
+          [
+            175.55729999999997,
+            501.7584
+          ],
+          [
+            120.17525624999999,
+            454.02479999999997
+          ],
+          [
+            95.00160000000001,
+            406.2912
+          ],
+          [
+            95.30544375,
+            391.86
+          ],
+          [
+            96.04335,
+            377.4288
+          ],
+          [
+            96.95488125000001,
+            362.9976
+          ],
+          [
+            97.7796,
+            348.5664
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.74,
+        0.77,
+        0.79,
+        1.0
+      ],
+      "name": "inlet_lip",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            470.6022,
+            0.0
+          ],
+          [
+            474.98972493961105,
+            5.2
+          ],
+          [
+            479.37724987922223,
+            10.4
+          ],
+          [
+            483.7647748188333,
+            15.6
+          ],
+          [
+            488.1522997584444,
+            20.8
+          ],
+          [
+            492.5398246980555,
+            26.0
+          ],
+          [
+            496.92734963766657,
+            31.2
+          ],
+          [
+            501.3148745772777,
+            36.4
+          ],
+          [
+            505.7023995168888,
+            41.6
+          ],
+          [
+            510.2534707808683,
+            46.8
+          ],
+          [
+            515.1028404509649,
+            52.0
+          ],
+          [
+            519.9522101210613,
+            57.199999999999996
+          ],
+          [
+            524.8015797911579,
+            62.4
+          ],
+          [
+            516.7015797911579,
+            62.4
+          ],
+          [
+            506.82076788426826,
+            57.199999999999996
+          ],
+          [
+            497.2828404509649,
+            52.0
+          ],
+          [
+            488.4073149546019,
+            46.8
+          ],
+          [
+            480.76686566731934,
+            41.6
+          ],
+          [
+            474.4372765142182,
+            36.4
+          ],
+          [
+            469.38734963766655,
+            31.2
+          ],
+          [
+            465.66222663499605,
+            26.0
+          ],
+          [
+            463.21676590887495,
+            20.8
+          ],
+          [
+            461.91861899256685,
+            15.6
+          ],
+          [
+            461.55724987922224,
+            10.4
+          ],
+          [
+            461.85828270281803,
+            5.2
+          ],
+          [
+            462.5022,
+            0.0
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.46,
+        0.49,
+        0.51,
         1.0
       ],
       "name": "main_shaft",
       "operation": "cylinder",
       "parameters": {
-        "height": 2208.0,
+        "height": 1896.0,
         "radius": 30.0
       },
       "position": [
         0.0,
         0.0,
-        96.0
+        312.0
       ],
       "rotation": [
         0.0,
@@ -88,38 +1038,146 @@
     },
     {
       "color": [
-        0.4,
-        0.52,
-        0.63,
-        0.25
+        0.43,
+        0.47,
+        0.5,
+        1.0
       ],
-      "name": "core_cover",
+      "name": "core_rotor_drum",
       "operation": "revolve",
       "parameters": {
         "angle": 360.0,
         "profile": [
           [
-            262.8,
-            0.0
+            59.781420000000004,
+            228.56640000000002
           ],
           [
-            270.0,
-            0.0
+            73.20568593750001,
+            340.4352
           ],
           [
-            270.0,
-            1584.0
+            88.04303250000001,
+            452.30400000000003
           ],
           [
-            262.8,
-            1584.0
+            100.0542178125,
+            564.1728
+          ],
+          [
+            105.0,
+            676.0416
+          ],
+          [
+            104.3399278832517,
+            707.9562
+          ],
+          [
+            102.73689559972013,
+            739.8707999999999
+          ],
+          [
+            100.75667924947525,
+            771.7854
+          ],
+          [
+            98.96505493258702,
+            803.6999999999999
+          ],
+          [
+            97.48252746629349,
+            835.0602
+          ],
+          [
+            96.0,
+            866.4203999999999
+          ],
+          [
+            94.51747253370648,
+            897.7805999999999
+          ],
+          [
+            93.03494506741296,
+            929.1408
+          ],
+          [
+            91.52254803657142,
+            961.0554
+          ],
+          [
+            90.00771049640439,
+            992.9699999999999
+          ],
+          [
+            88.49775397488837,
+            1024.8845999999999
+          ],
+          [
+            87.0,
+            1056.7992
+          ],
+          [
+            79.3669975186754,
+            1220.8139999999999
+          ],
+          [
+            71.79865277630518,
+            1384.8288
+          ],
+          [
+            64.33098164578234,
+            1548.8436
+          ],
+          [
+            57.0,
+            1712.8583999999998
+          ],
+          [
+            55.541179169669086,
+            1746.1607999999999
+          ],
+          [
+            54.10147880449321,
+            1779.4632
+          ],
+          [
+            52.66942662537937,
+            1812.7656
+          ],
+          [
+            51.23355035323452,
+            1846.068
+          ],
+          [
+            49.675162764925894,
+            1882.068
+          ],
+          [
+            48.11677517661726,
+            1918.0679999999998
+          ],
+          [
+            46.55838758830863,
+            1954.0679999999998
+          ],
+          [
+            45.0,
+            1990.0679999999998
+          ],
+          [
+            30.749999999999996,
+            1990.0679999999998
+          ],
+          [
+            30.749999999999996,
+            228.56640000000002
           ]
         ]
       },
       "position": [
         0.0,
         0.0,
-        360.0
+        0.0
       ],
       "rotation": [
         0.0,
@@ -129,22 +1187,30 @@
     },
     {
       "color": [
-        0.45,
+        0.62,
         0.7,
-        0.84,
+        0.77,
         1.0
       ],
-      "name": "g0_fan_s0_hub",
-      "operation": "tube",
+      "name": "fan_rotor",
+      "operation": "airfoil_blade_row",
       "parameters": {
-        "height": 34.56,
-        "inner_radius": 30.3,
-        "outer_radius": 125.1
+        "camber_ratio": 0.065,
+        "count": 18,
+        "lean": 27.0,
+        "root_chord": 175.2,
+        "root_radius": 108.0,
+        "stagger_root_deg": 65.0,
+        "stagger_tip_deg": 55.0,
+        "sweep": 9.6,
+        "thickness_ratio": 0.095,
+        "tip_chord": 201.60000000000002,
+        "tip_radius": 553.3726626994722
       },
       "position": [
         0.0,
         0.0,
-        222.72
+        290.8416
       ],
       "rotation": [
         0.0,
@@ -154,544 +1220,77 @@
     },
     {
       "color": [
-        0.45,
-        0.7,
-        0.84,
-        1.0
-      ],
-      "name": "g0_fan_s0_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 108.0,
-        "count": 16,
-        "root_radius": 121.5,
-        "sweep": 48.0,
-        "thickness": 7.5600000000000005,
-        "tip_radius": 540.0,
-        "twist_deg": 40.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        240.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s0_hub",
-      "operation": "tube",
-      "parameters": {
-        "height": 17.28,
-        "inner_radius": 30.3,
-        "outer_radius": 119.52
-      },
-      "position": [
-        0.0,
-        0.0,
-        471.36
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s0_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 54.0,
-        "count": 16,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 3.7800000000000002,
-        "tip_radius": 252.0,
-        "twist_deg": 25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        480.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
+        0.64,
         0.69,
-        0.74,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s0_guide",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 35.1,
-        "count": 20,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 3.0240000000000005,
-        "tip_radius": 252.0,
-        "twist_deg": -25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        447.6
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s1_hub",
-      "operation": "tube",
-      "parameters": {
-        "height": 17.28,
-        "inner_radius": 30.3,
-        "outer_radius": 119.52
-      },
-      "position": [
-        0.0,
-        0.0,
-        591.36
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s1_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 54.0,
-        "count": 16,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 3.7800000000000002,
-        "tip_radius": 241.92,
-        "twist_deg": 25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        600.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.69,
-        0.74,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s1_guide",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 35.1,
-        "count": 20,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 3.0240000000000005,
-        "tip_radius": 241.92,
-        "twist_deg": -25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        567.6
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s2_hub",
-      "operation": "tube",
-      "parameters": {
-        "height": 16.69248,
-        "inner_radius": 30.3,
-        "outer_radius": 119.52
-      },
-      "position": [
-        0.0,
-        0.0,
-        711.65376
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s2_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 52.164,
-        "count": 16,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 3.6514800000000003,
-        "tip_radius": 231.84,
-        "twist_deg": 25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        720.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.69,
-        0.74,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s2_guide",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 33.906600000000005,
-        "count": 20,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 2.9211840000000002,
-        "tip_radius": 231.84,
-        "twist_deg": -25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        687.6
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s3_hub",
-      "operation": "tube",
-      "parameters": {
-        "height": 15.240959999999998,
-        "inner_radius": 30.3,
-        "outer_radius": 119.52
-      },
-      "position": [
-        0.0,
-        0.0,
-        832.37952
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.31,
-        0.61,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s3_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 47.62799999999999,
-        "count": 16,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 3.33396,
-        "tip_radius": 221.76,
-        "twist_deg": 25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        840.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.69,
-        0.74,
-        0.78,
-        1.0
-      ],
-      "name": "g1_compressor_s3_guide",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 30.958199999999998,
-        "count": 20,
-        "root_radius": 115.92,
-        "sweep": 0.0,
-        "thickness": 2.667168,
-        "tip_radius": 221.76,
-        "twist_deg": -25.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        807.6
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.86,
-        0.44,
-        0.23,
-        1.0
-      ],
-      "name": "g2_turbine_s0_hub",
-      "operation": "tube",
-      "parameters": {
-        "height": 17.4680064,
-        "inner_radius": 30.3,
-        "outer_radius": 135.0144
-      },
-      "position": [
-        0.0,
-        0.0,
-        1575.2659968
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.86,
-        0.44,
-        0.23,
-        1.0
-      ],
-      "name": "g2_turbine_s0_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 54.58752,
-        "count": 16,
-        "root_radius": 131.4144,
-        "sweep": 0.0,
-        "thickness": 3.8211264000000003,
-        "tip_radius": 252.72,
-        "twist_deg": 28.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        1584.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.69,
-        0.74,
-        0.78,
-        1.0
-      ],
-      "name": "g2_turbine_s0_guide",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 35.481888,
-        "count": 20,
-        "root_radius": 131.4144,
-        "sweep": 0.0,
-        "thickness": 3.0569011200000005,
-        "tip_radius": 252.72,
-        "twist_deg": -28.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        1538.64
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.86,
-        0.44,
-        0.23,
-        1.0
-      ],
-      "name": "g2_turbine_s1_hub",
-      "operation": "tube",
-      "parameters": {
-        "height": 18.090086400000004,
-        "inner_radius": 30.3,
-        "outer_radius": 135.0144
-      },
-      "position": [
-        0.0,
-        0.0,
-        1742.9549568
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.86,
-        0.44,
-        0.23,
-        1.0
-      ],
-      "name": "g2_turbine_s1_blades",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 56.53152000000001,
-        "count": 16,
-        "root_radius": 131.4144,
-        "sweep": 0.0,
-        "thickness": 3.957206400000001,
-        "tip_radius": 257.04,
-        "twist_deg": 28.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        1752.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.69,
-        0.74,
-        0.78,
-        1.0
-      ],
-      "name": "g2_turbine_s1_guide",
-      "operation": "blade_row",
-      "parameters": {
-        "chord": 36.74548800000001,
-        "count": 20,
-        "root_radius": 131.4144,
-        "sweep": 0.0,
-        "thickness": 3.165765120000001,
-        "tip_radius": 257.04,
-        "twist_deg": -28.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        1706.64
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.7,
-        0.75,
-        0.8,
+        0.72,
         1.0
       ],
       "name": "inlet_spinner",
-      "operation": "cone",
+      "operation": "revolve",
       "parameters": {
-        "height": 240.0,
-        "radius_bottom": 0.0,
-        "radius_top": 115.425
+        "angle": 360.0,
+        "profile": [
+          [
+            1.2,
+            103.6416
+          ],
+          [
+            12.94447164735834,
+            115.34160000000001
+          ],
+          [
+            24.97859105962224,
+            127.0416
+          ],
+          [
+            36.43341494207501,
+            138.7416
+          ],
+          [
+            46.44,
+            150.44160000000002
+          ],
+          [
+            60.650298559451635,
+            168.6936
+          ],
+          [
+            74.0853335978924,
+            186.94559999999998
+          ],
+          [
+            85.03770183738698,
+            205.19759999999997
+          ],
+          [
+            91.8,
+            223.44959999999998
+          ],
+          [
+            97.59422469120058,
+            255.2976
+          ],
+          [
+            101.45042194773384,
+            287.1456
+          ],
+          [
+            104.53140823040017,
+            318.9936
+          ],
+          [
+            108.0,
+            350.8416
+          ],
+          [
+            0.0,
+            350.8416
+          ],
+          [
+            0.0,
+            103.6416
+          ]
+        ]
       },
       "position": [
         0.0,
@@ -706,104 +1305,871 @@
     },
     {
       "color": [
+        0.43,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "fan_disk",
+      "operation": "cylinder",
+      "parameters": {
+        "height": 57.6,
+        "radius": 115.2
+      },
+      "position": [
+        0.0,
+        0.0,
+        271.64160000000004
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_1_disk",
+      "operation": "tube",
+      "parameters": {
+        "height": 10.978622399999999,
+        "inner_radius": 30.449999999999996,
+        "outer_radius": 110.4
+      },
+      "position": [
+        0.0,
+        0.0,
+        670.5522888
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_1",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": 0.072,
+        "count": 16,
+        "lean": 0.0,
+        "root_chord": 54.89311199999999,
+        "root_radius": 101.4,
+        "stagger_root_deg": 39.0,
+        "stagger_tip_deg": 20.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 45.561282959999986,
+        "tip_radius": 244.29703916735448
+      },
+      "position": [
+        0.0,
+        0.0,
+        676.0416
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.61,
+        0.64,
         0.65,
+        1.0
+      ],
+      "name": "compressor_stator_1",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": -0.065,
+        "count": 20,
+        "lean": 0.0,
+        "root_chord": 34.582660559999994,
+        "root_radius": 112.25040673852341,
+        "stagger_root_deg": -32.0,
+        "stagger_tip_deg": -18.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 31.838004959999992,
+        "tip_radius": 257.5391499655
+      },
+      "position": [
+        0.0,
+        0.0,
+        636.467496
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_2_disk",
+      "operation": "tube",
+      "parameters": {
+        "height": 10.787908800000004,
+        "inner_radius": 30.449999999999996,
+        "outer_radius": 104.36505493258703
+      },
+      "position": [
+        0.0,
+        0.0,
+        798.3060456
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_2",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": 0.072,
+        "count": 16,
+        "lean": 0.0,
+        "root_chord": 53.93954400000001,
+        "root_radius": 95.36505493258703,
+        "stagger_root_deg": 39.0,
+        "stagger_tip_deg": 20.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 44.76982152000001,
+        "tip_radius": 238.09636206103002
+      },
+      "position": [
+        0.0,
+        0.0,
+        803.6999999999999
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.61,
+        0.64,
         0.65,
-        0.66,
+        1.0
+      ],
+      "name": "compressor_stator_2",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": -0.065,
+        "count": 20,
+        "lean": 0.0,
+        "root_chord": 33.98191272000001,
+        "root_radius": 110.18927635062306,
+        "stagger_root_deg": -32.0,
+        "stagger_tip_deg": -18.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 31.284935520000005,
+        "tip_radius": 251.26869607802337
+      },
+      "position": [
+        0.0,
+        0.0,
+        764.813352
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_3_disk",
+      "operation": "tube",
+      "parameters": {
+        "height": 10.787908800000004,
+        "inner_radius": 30.449999999999996,
+        "outer_radius": 98.43494506741297
+      },
+      "position": [
+        0.0,
+        0.0,
+        923.7468456
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_3",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": 0.072,
+        "count": 16,
+        "lean": 0.0,
+        "root_chord": 53.93954400000001,
+        "root_radius": 89.43494506741297,
+        "stagger_root_deg": 39.0,
+        "stagger_tip_deg": 20.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 44.76982152000001,
+        "tip_radius": 231.3392737039732
+      },
+      "position": [
+        0.0,
+        0.0,
+        929.1408
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.61,
+        0.64,
+        0.65,
+        1.0
+      ],
+      "name": "compressor_stator_3",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": -0.065,
+        "count": 20,
+        "lean": 0.0,
+        "root_chord": 33.98191272000001,
+        "root_radius": 103.87327912561692,
+        "stagger_root_deg": -32.0,
+        "stagger_tip_deg": -18.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 31.284935520000005,
+        "tip_radius": 244.70917109466083
+      },
+      "position": [
+        0.0,
+        0.0,
+        890.254152
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_4_disk",
+      "operation": "tube",
+      "parameters": {
+        "height": 10.978622399999999,
+        "inner_radius": 30.449999999999996,
+        "outer_radius": 92.4
+      },
+      "position": [
+        0.0,
+        0.0,
+        1051.3098888
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.32,
+        0.49,
+        0.54,
+        1.0
+      ],
+      "name": "compressor_rotor_4",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": 0.072,
+        "count": 16,
+        "lean": 0.0,
+        "root_chord": 54.89311199999999,
+        "root_radius": 83.4,
+        "stagger_root_deg": 39.0,
+        "stagger_tip_deg": 20.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 45.561282959999986,
+        "tip_radius": 225.67974725773368
+      },
+      "position": [
+        0.0,
+        0.0,
+        1056.7992
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.61,
+        0.64,
+        0.65,
+        1.0
+      ],
+      "name": "compressor_stator_4",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": -0.065,
+        "count": 20,
+        "lean": 0.0,
+        "root_chord": 34.582660559999994,
+        "root_radius": 97.86014354005222,
+        "stagger_root_deg": -32.0,
+        "stagger_tip_deg": -18.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 31.838004959999992,
+        "tip_radius": 238.68494914626737
+      },
+      "position": [
+        0.0,
+        0.0,
+        1017.225096
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.59,
+        0.38,
+        0.2,
+        1.0
+      ],
+      "name": "turbine_rotor_1_disk",
+      "operation": "tube",
+      "parameters": {
+        "height": 11.4560256,
+        "inner_radius": 30.449999999999996,
+        "outer_radius": 62.4
+      },
+      "position": [
+        0.0,
+        0.0,
+        1707.1303871999999
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.59,
+        0.38,
+        0.2,
+        1.0
+      ],
+      "name": "turbine_rotor_1",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": -0.072,
+        "count": 16,
+        "lean": 0.0,
+        "root_chord": 57.280128,
+        "root_radius": 53.4,
+        "stagger_root_deg": -39.0,
+        "stagger_tip_deg": -20.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 47.542506239999994,
+        "tip_radius": 226.07786245539523
+      },
+      "position": [
+        0.0,
+        0.0,
+        1712.8583999999998
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.61,
+        0.64,
+        0.65,
+        1.0
+      ],
+      "name": "turbine_stator_1",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": 0.065,
+        "count": 20,
+        "lean": 0.0,
+        "root_chord": 36.08648064,
+        "root_radius": 67.84576459635974,
+        "stagger_root_deg": 32.0,
+        "stagger_tip_deg": 18.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 33.22247424,
+        "tip_radius": 253.3874354206593
+      },
+      "position": [
+        0.0,
+        0.0,
+        1671.5634239999997
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.59,
+        0.38,
+        0.2,
+        1.0
+      ],
+      "name": "turbine_rotor_2_disk",
+      "operation": "tube",
+      "parameters": {
+        "height": 11.4560256,
+        "inner_radius": 30.449999999999996,
+        "outer_radius": 56.63355035323452
+      },
+      "position": [
+        0.0,
+        0.0,
+        1840.3399872
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.59,
+        0.38,
+        0.2,
+        1.0
+      ],
+      "name": "turbine_rotor_2",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": -0.072,
+        "count": 16,
+        "lean": 0.0,
+        "root_chord": 57.280128,
+        "root_radius": 47.63355035323452,
+        "stagger_root_deg": -39.0,
+        "stagger_tip_deg": -20.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 47.542506239999994,
+        "tip_radius": 168.50255384017015
+      },
+      "position": [
+        0.0,
+        0.0,
+        1846.068
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.61,
+        0.64,
+        0.65,
+        1.0
+      ],
+      "name": "turbine_stator_2",
+      "operation": "airfoil_blade_row",
+      "parameters": {
+        "camber_ratio": 0.065,
+        "count": 20,
+        "lean": 0.0,
+        "root_chord": 36.08648064,
+        "root_radius": 62.0131191483667,
+        "stagger_root_deg": 32.0,
+        "stagger_tip_deg": 18.0,
+        "sweep": 0.0,
+        "thickness_ratio": 0.095,
+        "tip_chord": 33.22247424,
+        "tip_radius": 197.60160344863928
+      },
+      "position": [
+        0.0,
+        0.0,
+        1804.7730239999999
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.58,
+        0.43,
+        0.25,
+        1.0
+      ],
+      "name": "combustor_outer",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            196.87869576271956,
+            1140.7992
+          ],
+          [
+            196.5260230586389,
+            1160.3215679999998
+          ],
+          [
+            196.17335035455827,
+            1179.843936
+          ],
+          [
+            196.01304457997617,
+            1199.366304
+          ],
+          [
+            206.21754827015948,
+            1309.9930559999998
+          ],
+          [
+            225.1687694090715,
+            1420.619808
+          ],
+          [
+            235.37327309925482,
+            1531.2465599999998
+          ],
+          [
+            232.7113231940666,
+            1563.7838399999998
+          ],
+          [
+            226.85503340265257,
+            1596.3211199999998
+          ],
+          [
+            220.99874361123855,
+            1628.8583999999998
+          ],
+          [
+            216.72194361123854,
+            1628.8583999999998
+          ],
+          [
+            222.57823340265256,
+            1596.3211199999998
+          ],
+          [
+            228.4345231940666,
+            1563.7838399999998
+          ],
+          [
+            231.0964730992548,
+            1531.2465599999998
+          ],
+          [
+            220.8919694090715,
+            1420.619808
+          ],
+          [
+            201.94074827015947,
+            1309.9930559999998
+          ],
+          [
+            191.73624457997616,
+            1199.366304
+          ],
+          [
+            191.89655035455826,
+            1179.843936
+          ],
+          [
+            192.2492230586389,
+            1160.3215679999998
+          ],
+          [
+            192.60189576271955,
+            1140.7992
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.51,
+        0.41,
+        0.33,
+        1.0
+      ],
+      "name": "combustor_inner",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            107.09076614774236,
+            1140.7992
+          ],
+          [
+            105.98032630583742,
+            1160.3215679999998
+          ],
+          [
+            104.86988646393246,
+            1179.843936
+          ],
+          [
+            104.3651410812484,
+            1199.366304
+          ],
+          [
+            109.30722067575569,
+            1309.9930559999998
+          ],
+          [
+            118.48536849412635,
+            1420.619808
+          ],
+          [
+            123.42744808863364,
+            1531.2465599999998
+          ],
+          [
+            122.03154752859594,
+            1563.7838399999998
+          ],
+          [
+            118.96056629651295,
+            1596.3211199999998
+          ],
+          [
+            115.88958506442998,
+            1628.8583999999998
+          ],
+          [
+            111.61278506442999,
+            1628.8583999999998
+          ],
+          [
+            114.68376629651296,
+            1596.3211199999998
+          ],
+          [
+            117.75474752859594,
+            1563.7838399999998
+          ],
+          [
+            119.15064808863364,
+            1531.2465599999998
+          ],
+          [
+            114.20856849412635,
+            1420.619808
+          ],
+          [
+            105.03042067575569,
+            1309.9930559999998
+          ],
+          [
+            100.0883410812484,
+            1199.366304
+          ],
+          [
+            100.59308646393247,
+            1179.843936
+          ],
+          [
+            101.70352630583743,
+            1160.3215679999998
+          ],
+          [
+            102.81396614774236,
+            1140.7992
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.5,
+        0.4,
+        0.3,
+        1.0
+      ],
+      "name": "combustor_dome",
+      "operation": "tube",
+      "parameters": {
+        "height": 7.02,
+        "inner_radius": 107.09076614774236,
+        "outer_radius": 196.87869576271956
+      },
+      "position": [
+        0.0,
+        0.0,
+        1140.7992
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.48,
+        0.49,
+        0.49,
         1.0
       ],
       "name": "outlet_centerbody",
-      "operation": "cone",
-      "parameters": {
-        "height": 550.8,
-        "radius_bottom": 105.13152000000001,
-        "radius_top": 9.0
-      },
-      "position": [
-        0.0,
-        0.0,
-        1849.2
-      ],
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ]
-    },
-    {
-      "color": [
-        0.83,
-        0.38,
-        0.17,
-        0.25
-      ],
-      "name": "combustor_outer_wall",
       "operation": "revolve",
       "parameters": {
         "angle": 360.0,
         "profile": [
           [
-            238.68,
-            0.0
+            45.0,
+            1990.0679999999998
           ],
           [
-            243.0,
-            0.0
+            41.50276660069389,
+            2031.0611999999999
           ],
           [
-            243.0,
-            552.0
+            38.14904426851704,
+            2072.0544
           ],
           [
-            238.68,
-            552.0
+            34.508299802081666,
+            2113.0475999999994
+          ],
+          [
+            30.150000000000002,
+            2154.0407999999998
+          ],
+          [
+            24.41433744694056,
+            2194.5306
+          ],
+          [
+            17.343299952836052,
+            2235.0204
+          ],
+          [
+            9.738112482313518,
+            2275.5101999999997
+          ],
+          [
+            2.4,
+            2316.0
+          ],
+          [
+            0.0,
+            2316.0
+          ],
+          [
+            0.0,
+            1990.0679999999998
           ]
         ]
       },
       "position": [
         0.0,
         0.0,
-        936.0
-      ],
-      "rotation": [
-        0.0,
-        0.0,
         0.0
-      ]
-    },
-    {
-      "color": [
-        0.83,
-        0.38,
-        0.17,
-        0.25
-      ],
-      "name": "combustor_inner_wall",
-      "operation": "revolve",
-      "parameters": {
-        "angle": 360.0,
-        "profile": [
-          [
-            111.78,
-            0.0
-          ],
-          [
-            116.1,
-            0.0
-          ],
-          [
-            116.1,
-            552.0
-          ],
-          [
-            111.78,
-            552.0
-          ]
-        ]
-      },
-      "position": [
-        0.0,
-        0.0,
-        936.0
       ],
       "rotation": [
         0.0,

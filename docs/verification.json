@@ -19,7 +19,7 @@
   "rea_delete_readback_404_verified": true,
   "rea_reset_verified": true,
   "installed_sft_grpo_api_verification": true,
-  "tests_passed": 94,
+  "tests_passed": 117,
   "subtests_passed": 11,
   "tests_skipped": 0,
   "torch": "2.14.1+cu130",
@@ -46,11 +46,11 @@
       "compressor_stages": 4,
       "turbine_stages": 2
     },
-    "engine_feature_groups": 27,
-    "engine_solid_count": 246,
+    "engine_feature_groups": 30,
+    "engine_solid_count": 251,
     "engine_all_solids_valid": true,
     "engine_step_roundtrip_verified": true,
-    "engine_full_http_workflow_seconds": 204,
+    "engine_full_http_workflow_seconds": 164.915,
     "engine_recipe_attempts": 1,
     "all_casings_full_360_degrees": true,
     "browser_webgl_preview_verified": true,
@@ -67,10 +67,10 @@
       "edited_facts": {
         "length_mm": 1800.0,
         "diameter_mm": 900.0,
-        "compressor_stages": 2,
+        "compressor_stages": 1,
         "turbine_stages": 1
       },
-      "edited_solid_count": 135,
+      "edited_solid_count": 103,
       "edited_bounds_mm": [
         [
           -450.0,
@@ -83,6 +83,15 @@
           1800.0
         ]
       ],
+      "restored_solid_count": 251,
+      "restored_facts": {
+        "length_mm": 2400.0,
+        "diameter_mm": 1200.0,
+        "compressor_stages": 4,
+        "turbine_stages": 2
+      },
+      "original_measured_band_positions_restored": true,
+      "normalized_casing_contours_preserved": true,
       "step_roundtrip_verified": true,
       "edit_source": "user-edited-concept-recipe",
       "parent_run_preserved": true,
@@ -92,10 +101,23 @@
     "generic_held_out_bracket_fidelity_passed": false,
     "generic_known_failure": "Positive cylinders were emitted for holes and an L-section became rectangular; result rejected.",
     "test_process_boundary": "Optional Windows CUDA Torch trainer API checks run in a fresh interpreter to avoid OpenCascade/DLL-loader interaction.",
-    "software_main_tests": 94,
+    "software_main_tests": 117,
     "software_subtests": 11,
-    "junit_testcases": 105,
+    "junit_testcases": 128,
     "general_neural_3d_reconstruction_claimed": false,
-    "engineering_design_verified": false
+    "engineering_design_verified": false,
+    "software_test_seconds": 62.88,
+    "four_view_presets_verified": true,
+    "automatic_image_contour_measurement_verified": true,
+    "engine_fidelity_scope": "Visible normalized casing/core contours and axial layout on one independently authored clean synthetic section; hidden geometry is procedural.",
+    "earlier_engine_visual_result_rejected": true,
+    "outer_side_silhouette": {
+      "before_iou": 0.867548,
+      "after_iou": 0.993924,
+      "before_mean_radial_error_R": 0.116609,
+      "after_mean_radial_error_R": 0.004695,
+      "scope": "normalized exterior side projection only",
+      "report": "../examples/generated-engine/silhouette-after.json"
+    }
   }
 }

@@ -26,7 +26,7 @@ Ollama is MIT licensed and bundles separately licensed runtime components. See i
 Gymnasium, NumPy and trimesh are independently installed dependencies. Optional training uses Transformers, TRL, PEFT, Accelerate, datasets, PyTorch and bitsandbytes under their respective licenses.
 
 The browser preview bundles three.js r180 (MIT, copyright 2010–2025 three.js authors),
-including its core, module build, OrbitControls, GLTFLoader and BufferGeometryUtils.
+including its core, module build, OrbitControls, GLTFLoader, BufferGeometryUtils and RoomEnvironment.
 The complete upstream license is retained at src/make3d/static/vendor/THREE-LICENSE.txt.
 GLTFLoader's relative BufferGeometryUtils import is adjusted for the local vendor layout;
 the remaining files are the upstream release files. No CDN is contacted at runtime.

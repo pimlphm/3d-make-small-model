@@ -1,43 +1,52 @@
 {
-  "axial_recipe_sha256": "bda7250993a0b9bde8913449b96bbf0aca69d4ef91280f094b505fcff1949db6",
-  "cad_postprocessing": "Covers and combustor walls changed from axial-tool visualization cutaways to full 360-degree solids with transparent GLB materials.",
+  "axial_recipe_sha256": "2440f348b615e7dad25ed30eaccb50f9fe91c80a8c41c44b341fdadb8eb9d430",
+  "cad_postprocessing": "Profiled engine geometry with full casing solids; viewer section controls do not remove exported material.",
+  "correction_scope": "Fallback semantic proportions; accepted image contours and measured blade centers override unmeasured proportion guesses.",
   "corrections": [
+    {
+      "field": "compressor_start_fraction",
+      "reason": "Reserve the inlet/fan region",
+      "requested": 0.1,
+      "used": 0.18
+    },
     {
       "field": "turbine_start_fraction",
       "reason": "Keep turbine stages behind the compressor with a combustion gap",
-      "requested": 0.5,
+      "requested": 0.6,
       "used": 0.66
-    },
-    {
-      "field": "turbine_end_fraction",
-      "reason": "Provide ordered turbine stages and an outlet region",
-      "requested": 0.7,
-      "used": 0.73
     }
   ],
+  "effective_rear_radius_ratio": 0.300926,
   "engineering_design_verified": false,
   "expanded_axial_recipe": "expanded-axial-recipe.json",
-  "expanded_solids": 246,
-  "feature_count": 27,
+  "expanded_axial_recipe_role": "feasibility projection for fallback dimensions/positions; not the final geometry specification",
+  "expanded_solids": 251,
+  "feature_count": 30,
   "general_neural_reconstruction": false,
+  "geometry_backend": "profiled-engine-v3",
+  "measured_profile": "measured-sketch-profile.json",
+  "measured_profile_sha256": "9ac766264ba20dc2e8750e226473793adfed28425f3cd11ab192dd20ab9f3299",
   "preserved_observations": {
     "compressor_stages": 4,
     "diameter_mm": 1200.0,
     "length_mm": 2400.0,
     "turbine_stages": 2
   },
-  "preserved_rear_radius_ratio": 0.75,
   "procedural_defaults": [
-    "Maximum external radius is supplied diameter/2; wall thickness is 1.2% of that radius.",
-    "Core, shaft, rear radii and axial intervals are unmeasured concept proportions with disclosed feasibility projections.",
-    "Turbofan implies one front fan at min(10% length, half the compressor start). No other family receives a fan.",
-    "Compressor tip radius tapers from core_radius-2.5*wall to 88% of that radius; turbine tips expand from core_radius-2.4*wall to core_radius-1.8*wall.",
-    "Rotor root radii clear the shaft; chord, twist, thickness, hubs, guide rows and centerbodies use the public axial-tool rules.",
-    "All casing and combustion-wall revolutions are full 360-degree solids. GLB transparency reveals the interior without removing casing geometry."
+    "Profiled engine v3 uses measured normalized casing/core contours and opposing blade-edge row centers when available. Missing contours/positions use explicitly procedural concept defaults; this does not establish resemblance to an unseen drawing.",
+    "Maximum external radius is the supplied D/2. Shape-preserving sampled contour interpolation retains supplied profile anchors. Annotated L and D establish independent physical scales even if drawing pixels have a different aspect ratio.",
+    "Outer wall is min(1.8% maximum radius, 0.6% length); core wall is 72% of that. The inlet lip thickens inward. No shell transparency or permanent physical cutaway is used by this backend.",
+    "Missing hub/rotor drum, shaft, spinner, disk, liner, dome, and tail geometry uses disclosed procedural rules. Local root/shaft feasibility limits preserve measured casings, axial centers and requested stage counts.",
+    "Blade airfoils use five cambered spanwise loft sections with illustrative 9.5% thickness/chord, stagger, twist and sweep; one assumed guide row precedes each rotor row. These sections are not recovered from the longitudinal drawing.",
+    "Unmeasured circumferential blade-count estimates below16 use a disclosed 16-blade concept minimum; the original model values are retained in semantic-recipe.json and every count correction is recorded. Axial rotor-stage counts are never changed.",
+    "Expanded axial recipe fractions record feasible fallback guesses; measured row centers override those guesses without rewriting the raw semantic recipe. Exported casings are complete full-circle solids; display clipping is a viewer operation.",
+    "The geometry is a visual concept. Combustor internals, penetrations and passages are not engineered or verified for CFD/manufacture."
   ],
+  "profile_overrides_unmeasured_guesses": true,
+  "requested_rear_radius_ratio": 0.75,
   "source_recipe": "semantic-recipe.json",
-  "source_recipe_sha256": "f702b40aacd1ad354b6d5d8a02547d1cfe57f0bea784e6567637d5a092d50534",
+  "source_recipe_sha256": "5fcb6f8f0f0c2a469ab4de1d61b54d19ac7dccc2e6ec1c831ed24464d170f0c3",
   "tool": "semantic-machine-concept",
-  "tool_version": 1,
+  "tool_version": 3,
   "weights_updated": false
 }
