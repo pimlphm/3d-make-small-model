@@ -52,6 +52,8 @@ API 支持 GET /api/scene、PUT /api/scene、POST /api/reset、POST /api/objects
 
 ## REA 环境
 
+本项目实测使用 Node.js 24.22.1 和 REA 6.10.1。
+
 先启动场景 API，再录制包含修改前后状态和响应正文的真实操作。
 
 ~~~powershell

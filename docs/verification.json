@@ -15,6 +15,16 @@
   "rea_delete_readback_404_verified": true,
   "rea_reset_verified": true,
   "installed_sft_grpo_api_verification": true,
+  "tests_passed": 24,
+  "subtests_passed": 11,
+  "tests_skipped": 0,
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "nf4_forward_backward_verified": true,
+  "synthetic_adapter_step_verified": true,
+  "sft_readiness": true,
+  "grpo_readiness": true,
+  "teacher_plan_sft_readiness": true,
   "target_model_weights_updated": false,
   "target_9b_training_memory_fit_verified": false
 }

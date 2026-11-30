@@ -15,11 +15,16 @@ $root = 'G:/3d-make-small-model'
 $env:PIP_CACHE_DIR = Join-Path $root 'cache/pip'
 $env:TEMP = Join-Path $root 'tmp'
 $env:TMP = $env:TEMP
+& (Join-Path $root '.venv/Scripts/python.exe') -m pip install 'torch==2.14.1+cu130' --index-url https://download.pytorch.org/whl/cu130
 & (Join-Path $root '.venv/Scripts/python.exe') -m pip install -r (Join-Path $root 'requirements-training.txt')
 & (Join-Path $root 'scripts/train.ps1') -Mode sft -DryRun
 ```
 
 The original 9B checkpoint has not been trained successfully on an 8 GB GPU in this project. Inference fitting in GPU memory does not establish training capacity. Four-bit base weights, low-rank adapters, batch size one, gradient accumulation and checkpointing reduce memory use. The readiness report checks package presence and CUDA capability. A real model load, backward pass and saved training receipt are required to establish a working hardware configuration. Close GPU-intensive workloads before attempting training. A smaller checkpoint can test the pipeline when explicitly supplied with `-Model`, and its identity is saved in the receipt.
+
+The CUDA command above is the Windows CPython 3.11 build used with the RTX 5060
+in this project. The local backend passed an NF4 forward and backward pass and a
+small synthetic adapter update on CUDA 13.0.
 
 ## Teacher data
 
