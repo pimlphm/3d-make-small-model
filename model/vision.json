@@ -1,0 +1,56 @@
+{
+  "name": "3D Make 9B Vision",
+  "ollama_model": "make3d:9b-vision",
+  "base_model": "xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic",
+  "language_sha256": "8cf793a36e62fb078ac05c2e1bdb2121ff94736dccbede7cf81b76346e868949",
+  "language_weights_changed": false,
+  "weights_updated_by_this_project": false,
+  "vision_projector": {
+    "repo": "Sakura721/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF",
+    "revision": "5306fb4e901fa7aa8a4896b6e1d46f670164d595",
+    "filename": "mmproj-DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-f16.gguf",
+    "bytes": 918167360,
+    "sha256": "f8d09a6d00ee3318c58f142a62a628346384a878d2f830f470a0483a49690a5e",
+    "license": "apache-2.0",
+    "url": "https://huggingface.co/Sakura721/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF/resolve/5306fb4e901fa7aa8a4896b6e1d46f670164d595/mmproj-DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-f16.gguf"
+  },
+  "verification": {
+    "ollama_version": "0.40.16",
+    "capabilities_inferred_by_ollama": [
+      "tools",
+      "thinking",
+      "completion",
+      "vision"
+    ],
+    "capability_verified": true,
+    "image_input_verified": true,
+    "vision_test_status": "two distinct image-only controls passed",
+    "control_test_runtime_configuration": {
+      "gpu_layers": 24,
+      "num_batch": 128,
+      "OLLAMA_FLASH_ATTENTION": "false"
+    },
+    "studio_runtime_configuration": {
+      "gpu_layers": 0,
+      "num_batch": 32,
+      "num_ctx": 4096,
+      "max_image_edge": 768,
+      "release_model_before_geometry": true,
+      "server_environment": {
+        "OLLAMA_FLASH_ATTENTION": "false",
+        "LLAMA_ARG_IMAGE_MAX_TOKENS": "512",
+        "LLAMA_ARG_IMAGE_MIN_TOKENS": "64",
+        "LLAMA_ARG_MTMD_BATCH_MAX_TOKENS": "512"
+      }
+    },
+    "sketch_engine_pipeline_verified": true,
+    "engine_solid_count": 246,
+    "semantic_fidelity_scope": [
+      "Annotated overall length",
+      "Annotated overall diameter",
+      "Compressor rotor-stage count",
+      "Turbine rotor-stage count"
+    ],
+    "arbitrary_sketch_fidelity_verified": false
+  }
+}

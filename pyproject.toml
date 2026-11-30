@@ -4,17 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "make3d-small-model"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local 9B model integration for validated 3D scenes, open task environments and distillation."
 requires-python = ">=3.11"
 license = {text = "MIT"}
 dependencies = ["gymnasium>=1.0,<2", "trimesh>=4.5,<6", "numpy>=1.26,<3"]
+
+[project.optional-dependencies]
+cad = ["cadquery>=2.8,<3", "Pillow>=11,<13"]
 
 [project.scripts]
 make3d = "make3d.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+make3d = ["static/*", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

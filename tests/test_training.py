@@ -4,6 +4,8 @@ import importlib.util
 import inspect
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -116,6 +118,20 @@ class TrainingDataTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("trl"), "Optional training packages are not installed")
 class TrainerApiTests(unittest.TestCase):
     def test_installed_trl_and_peft_accept_used_arguments(self):
+        # OpenCascade and the CUDA Torch build can block Windows' DLL loader
+        # when imported into one process. Production training already runs in
+        # its own interpreter; exercise that same boundary here.
+        if os.name == "nt" and os.environ.get("MAKE3D_TRAINER_API_CHILD") != "1":
+            environment = dict(os.environ, MAKE3D_TRAINER_API_CHILD="1")
+            result = subprocess.run(
+                [sys.executable, "-B", str(Path(__file__).resolve()),
+                 "TrainerApiTests.test_installed_trl_and_peft_accept_used_arguments"],
+                env=environment, cwd=ROOT, capture_output=True, text=True, timeout=120,
+                encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            self.assertIn("trainer-api-checks-ok", result.stdout)
+            return
         configure_storage(ROOT)
         from peft import LoraConfig
         from transformers import Qwen3_5ForCausalLM
@@ -141,6 +157,8 @@ class TrainerApiTests(unittest.TestCase):
             parameters = inspect.signature(trainer.__init__).parameters
             self.assertIn("processing_class", parameters)
             self.assertIn("peft_config", parameters)
+        if os.environ.get("MAKE3D_TRAINER_API_CHILD") == "1":
+            print("trainer-api-checks-ok")
 
 
 if __name__ == "__main__":

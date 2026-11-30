@@ -1,0 +1,9 @@
+{
+  "review_type": "explicit-held-out-synthetic-benchmark-fidelity-check",
+  "passed": false,
+  "image_routing_passed": true,
+  "geometric_export_valid": true,
+  "expected": "L-shaped bracket, 3 subtractive through holes, L120/H80/W50/t10 mm",
+  "actual": "Rectangular prism and 3 positive cylinders; no subtractive through holes",
+  "implication": "Generic CAD sketch fidelity is experimental and requires human review."
+}

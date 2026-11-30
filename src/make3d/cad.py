@@ -1,0 +1,431 @@
+"""Bounded parametric solid modelling with a real OpenCascade STEP export.
+
+This module interprets data, never model-generated Python. Lengths are millimetres
+and the default rotation axis of cylinders, profiles and blade rows is Z. Blade
+sections are illustrative closed polygons, not an aerodynamic design standard.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import tempfile
+from typing import Any
+
+NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+MAX_PARTS = 96
+MAX_SOLIDS = 1200
+MAX_DIMENSION = 20000.0
+
+
+def _number_schema(low: float, high: float) -> dict:
+    return {"type": "number", "minimum": low, "maximum": high}
+
+
+def _vector_schema(size: int, low: float, high: float) -> dict:
+    return {"type": "array", "minItems": size, "maxItems": size,
+            "items": _number_schema(low, high)}
+
+
+def _params(fields: dict) -> dict:
+    return {"type": "object", "additionalProperties": False,
+            "required": list(fields), "properties": fields}
+
+
+_POSITIVE = _number_schema(0.01, MAX_DIMENSION)
+_PROFILE = {"type": "array", "minItems": 3, "maxItems": 128,
+            "items": _vector_schema(2, -MAX_DIMENSION, MAX_DIMENSION)}
+PARAMETER_SCHEMAS = {
+    "box": _params({"size": _vector_schema(3, 0.01, MAX_DIMENSION)}),
+    "cylinder": _params({"radius": _POSITIVE, "height": _POSITIVE}),
+    "cone": _params({"radius_bottom": _number_schema(0, MAX_DIMENSION),
+                     "radius_top": _number_schema(0, MAX_DIMENSION), "height": _POSITIVE}),
+    "tube": _params({"outer_radius": _POSITIVE, "inner_radius": _POSITIVE,
+                     "height": _POSITIVE}),
+    "revolve": _params({"profile": _PROFILE, "angle": _number_schema(1, 360)}),
+    "extrude": _params({"polygon": _PROFILE, "height": _POSITIVE}),
+    "blade_row": _params({"root_radius": _POSITIVE, "tip_radius": _POSITIVE,
+                          "chord": _POSITIVE, "thickness": _POSITIVE,
+                          "twist_deg": _number_schema(-75, 75),
+                          "sweep": _number_schema(-MAX_DIMENSION, MAX_DIMENSION),
+                          "count": {"type": "integer", "minimum": 2, "maximum": 120}}),
+}
+
+CUTTER_SCHEMA = {"anyOf": [
+    {"type": "object", "additionalProperties": False,
+     "required": ["operation", "parameters", "position", "rotation"],
+     "properties": {"operation": {"type": "string", "enum": [operation]},
+                    "parameters": PARAMETER_SCHEMAS[operation],
+                    "position": _vector_schema(3, -MAX_DIMENSION, MAX_DIMENSION),
+                    "rotation": _vector_schema(3, -360, 360)}}
+    for operation in ("box", "cylinder", "cone")
+]}
+
+CAD_SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["name", "units", "assumptions", "parts"],
+    "properties": {
+        "name": {"type": "string", "pattern": NAME_PATTERN},
+        "units": {"type": "string", "enum": ["mm"]},
+        "assumptions": {"type": "array", "maxItems": 32,
+                        "items": {"type": "string", "minLength": 1, "maxLength": 500}},
+        "parts": {"type": "array", "minItems": 1, "maxItems": MAX_PARTS,
+                  "items": {"anyOf": [
+                      {"type": "object", "additionalProperties": False,
+                       "required": ["name", "operation", "parameters", "position", "rotation", "color"],
+                       "properties": {
+                           "name": {"type": "string", "pattern": NAME_PATTERN},
+                           "operation": {"type": "string", "enum": [operation]},
+                           "parameters": parameters,
+                           "position": _vector_schema(3, -MAX_DIMENSION, MAX_DIMENSION),
+                           "rotation": _vector_schema(3, -360, 360),
+                           "color": _vector_schema(4, 0, 1),
+                           "cuts": {"type": "array", "maxItems": 16, "items": CUTTER_SCHEMA},
+                       }} for operation, parameters in PARAMETER_SCHEMAS.items()
+                  ]}},
+    },
+}
+
+
+def _number(value: Any, low: float, high: float, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a real JSON number")
+    if not low <= value <= high or not math.isfinite(value):
+        raise ValueError(f"{label} must be finite and in [{low}, {high}]")
+    return float(value)
+
+
+def _vector(value: Any, length: int, low: float, high: float, label: str) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != length:
+        raise ValueError(f"{label} must contain {length} numbers")
+    return [_number(item, low, high, label) for item in value]
+
+
+def _polygon(value: Any, label: str, radial: bool = False) -> list[list[float]]:
+    if not isinstance(value, list) or not 3 <= len(value) <= 128:
+        raise ValueError(f"{label} must contain 3..128 two-dimensional vertices")
+    points = [_vector(point, 2, -MAX_DIMENSION, MAX_DIMENSION, label) for point in value]
+    if points[0] == points[-1]:
+        points.pop()
+    if len(points) < 3 or len(set(map(tuple, points))) != len(points):
+        raise ValueError(f"{label} must contain distinct vertices")
+    if radial and any(point[0] < 0 for point in points):
+        raise ValueError(f"{label} radial coordinates must be non-negative")
+    area = sum(a[0] * b[1] - a[1] * b[0]
+               for a, b in zip(points, points[1:] + points[:1])) / 2
+    if abs(area) < 1e-6:
+        raise ValueError(f"{label} must enclose nonzero area")
+    # Segment intersection also rejects bow-ties with a nonzero signed area.
+    def orient(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    def on_segment(a, b, c):
+        return min(a[0], b[0]) - 1e-9 <= c[0] <= max(a[0], b[0]) + 1e-9 and \
+            min(a[1], b[1]) - 1e-9 <= c[1] <= max(a[1], b[1]) + 1e-9
+    for i, (a, b) in enumerate(zip(points, points[1:] + points[:1])):
+        for j, (c, d) in enumerate(zip(points, points[1:] + points[:1])):
+            if j <= i + 1 or (i == 0 and j == len(points) - 1):
+                continue
+            p, q, r, s = orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b)
+            crossing = (p * q < 0 and r * s < 0)
+            touching = any(abs(t) < 1e-9 and on_segment(x, y, z)
+                           for t, x, y, z in [(p, a, b, c), (q, a, b, d),
+                                              (r, c, d, a), (s, c, d, b)])
+            if crossing or touching:
+                raise ValueError(f"{label} must be a simple non-self-intersecting polygon")
+    return points
+
+
+def validate_cad(spec: Any) -> dict:
+    """Check budgets and geometry semantics; return an independent normalized copy."""
+    if not isinstance(spec, dict) or set(spec) != {"name", "units", "assumptions", "parts"}:
+        raise ValueError("CAD specification requires exactly name, units, assumptions, parts")
+    name = spec["name"]
+    if not isinstance(name, str) or not re.fullmatch(NAME_PATTERN, name):
+        raise ValueError("Invalid model name")
+    if spec["units"] != "mm":
+        raise ValueError("CAD units must be mm")
+    assumptions = spec["assumptions"]
+    if not isinstance(assumptions, list) or len(assumptions) > 32 or any(
+        not isinstance(s, str) or not s.strip() or len(s) > 500 for s in assumptions
+    ):
+        raise ValueError("assumptions must contain at most 32 nonempty strings of at most 500 characters")
+    if not isinstance(spec["parts"], list) or not 1 <= len(spec["parts"]) <= MAX_PARTS:
+        raise ValueError(f"parts must contain 1..{MAX_PARTS} entries")
+    names, expanded_names, parts, budget = set(), set(), [], 0
+    for raw in spec["parts"]:
+        expected = {"name", "operation", "parameters", "position", "rotation", "color"}
+        if not isinstance(raw, dict) or not expected <= set(raw) or set(raw) - expected - {"cuts"}:
+            raise ValueError(f"Each part requires exactly {sorted(expected)}")
+        part_name = raw["name"]
+        if not isinstance(part_name, str) or not re.fullmatch(NAME_PATTERN, part_name) or part_name in names:
+            raise ValueError("Part names must be unique valid ASCII identifiers")
+        names.add(part_name)
+        operation = raw["operation"]
+        if not isinstance(operation, str) or operation not in PARAMETER_SCHEMAS:
+            raise ValueError(f"Unsupported operation {operation!r}")
+        parameters = raw["parameters"]
+        if not isinstance(parameters, dict) or set(parameters) != set(PARAMETER_SCHEMAS[operation]["required"]):
+            raise ValueError(f"Incorrect parameters for {operation}")
+        p = {}
+        for key, value in parameters.items():
+            if key == "size":
+                p[key] = _vector(value, 3, 0.01, MAX_DIMENSION, key)
+            elif key in ("profile", "polygon"):
+                p[key] = _polygon(value, key, radial=key == "profile")
+            elif key == "count":
+                if isinstance(value, bool) or not isinstance(value, int) or not 2 <= value <= 120:
+                    raise ValueError("blade count must be an integer in [2, 120]")
+                p[key] = value
+            else:
+                field_schema = PARAMETER_SCHEMAS[operation]["properties"][key]
+                p[key] = _number(value, field_schema["minimum"], field_schema["maximum"], key)
+        if operation == "tube" and p["inner_radius"] >= p["outer_radius"]:
+            raise ValueError("tube inner_radius must be smaller than outer_radius")
+        if operation == "cone" and max(p["radius_bottom"], p["radius_top"]) <= 0:
+            raise ValueError("A cone must have at least one positive radius")
+        if operation == "blade_row":
+            if p["root_radius"] >= p["tip_radius"]:
+                raise ValueError("blade tip_radius must exceed root_radius")
+            if p["thickness"] > p["chord"] * 0.5:
+                raise ValueError("blade thickness must be no more than half its chord")
+        count = p["count"] if operation == "blade_row" else 1
+        budget += count
+        if budget > MAX_SOLIDS:
+            raise ValueError(f"Expanded solid budget exceeds {MAX_SOLIDS}")
+        for index in range(count):
+            expanded_name = f"{part_name}_{index:03d}" if operation == "blade_row" else part_name
+            if expanded_name in expanded_names:
+                raise ValueError("Expanded blade names collide with other part names")
+            expanded_names.add(expanded_name)
+        cuts = raw.get("cuts", [])
+        if not isinstance(cuts, list) or len(cuts) > 16:
+            raise ValueError("cuts must contain at most 16 primitive cutters")
+        normalized_cuts = []
+        for cutter in cuts:
+            if not isinstance(cutter, dict) or set(cutter) != {"operation", "parameters", "position", "rotation"}:
+                raise ValueError("Each cutter requires operation, parameters, position and rotation")
+            if cutter["operation"] not in ("box", "cylinder", "cone"):
+                raise ValueError("Cutters support only box, cylinder and cone")
+            # Reuse semantic checking without accepting nested executable recipes.
+            cutter_part = {"name": "cutter", "operation": cutter["operation"],
+                           "parameters": cutter["parameters"], "position": cutter["position"],
+                           "rotation": cutter["rotation"], "color": [1, 1, 1, 1]}
+            normalized = validate_cad({"name": "cutter_model", "units": "mm", "assumptions": [],
+                                       "parts": [cutter_part]})["parts"][0]
+            normalized_cuts.append({key: normalized[key] for key in cutter})
+        part_result = {"name": part_name, "operation": operation, "parameters": p,
+                      "position": _vector(raw["position"], 3, -MAX_DIMENSION, MAX_DIMENSION, "position"),
+                      "rotation": _vector(raw["rotation"], 3, -360, 360, "rotation"),
+                      "color": _vector(raw["color"], 4, 0, 1, "color")}
+        if normalized_cuts:
+            part_result["cuts"] = normalized_cuts
+        parts.append(part_result)
+    return {"name": name, "units": "mm", "assumptions": list(assumptions), "parts": parts}
+
+
+@dataclass
+class BuiltPart:
+    name: str
+    group: str
+    operation: str
+    shape: Any
+    color: list[float]
+
+
+def _blade(cq, p):
+    section = [(0, 0), (.1, .6), (.35, 1), (.7, .6), (1, 0),
+               (.7, -.6), (.35, -1), (.1, -.6)]
+    wires = []
+    for t in (0, 1 / 3, 2 / 3, 1):
+        radius = p["root_radius"] + t * (p["tip_radius"] - p["root_radius"])
+        chord = p["chord"] * (1 - .3 * t)
+        angle = math.radians(p["twist_deg"] * t)
+        vertices = []
+        for u, v in section:
+            axial, tangent = (u - .5) * chord, v * p["thickness"] * .5 * (1 - .25 * t)
+            vertices.append(cq.Vector(tangent * math.cos(angle) + axial * math.sin(angle),
+                                      radius,
+                                      axial * math.cos(angle) - tangent * math.sin(angle) + p["sweep"] * t))
+        wires.append(cq.Wire.makePolygon(vertices, close=True))
+    return cq.Solid.makeLoft(wires, ruled=False)
+
+
+def build_cad(spec: dict) -> list[BuiltPart]:
+    """Build independently named valid B-rep solids in millimetres."""
+    import cadquery as cq
+    validated = validate_cad(spec)
+    result = []
+    for part in validated["parts"]:
+        p, op = part["parameters"], part["operation"]
+        if op == "box":
+            shape = cq.Workplane("XY").box(*p["size"]).val()
+        elif op == "cylinder":
+            shape = cq.Solid.makeCylinder(p["radius"], p["height"])
+        elif op == "cone":
+            if abs(p["radius_bottom"] - p["radius_top"]) < 1e-9:
+                shape = cq.Solid.makeCylinder(p["radius_bottom"], p["height"])
+            else:
+                shape = cq.Solid.makeCone(p["radius_bottom"], p["radius_top"], p["height"])
+        elif op == "tube":
+            shape = cq.Workplane("XY").circle(p["outer_radius"]).circle(p["inner_radius"]).extrude(p["height"]).val()
+        elif op == "revolve":
+            shape = cq.Workplane("XZ").polyline(p["profile"]).close().revolve(p["angle"], (0, 0), (0, 1)).val()
+        elif op == "extrude":
+            shape = cq.Workplane("XY").polyline(p["polygon"]).close().extrude(p["height"]).val()
+        else:
+            shape = _blade(cq, p)
+        for cutter in part.get("cuts", []):
+            cutter_part = {"name": "cutter", "operation": cutter["operation"],
+                           "parameters": cutter["parameters"], "position": cutter["position"],
+                           "rotation": cutter["rotation"], "color": [1, 1, 1, 1]}
+            tool = build_cad({"name": "cutter_model", "units": "mm", "assumptions": [],
+                              "parts": [cutter_part]})[0].shape
+            previous_volume = shape.Volume()
+            shape = shape.cut(tool)
+            if shape.Volume() >= previous_volume - 1e-8:
+                raise ValueError(f"{part['name']} cutter did not remove any material")
+        if not shape.isValid() or len(shape.Solids()) != 1 or shape.Volume() <= 1e-8:
+            raise ValueError(f"{part['name']} did not produce one valid positive-volume solid")
+        count = p["count"] if op == "blade_row" else 1
+        for index in range(count):
+            instance = shape.rotate((0, 0, 0), (0, 0, 1), index * 360 / count) if count > 1 else shape
+            for angle, axis in zip(part["rotation"], [(1, 0, 0), (0, 1, 0), (0, 0, 1)]):
+                if angle:
+                    instance = instance.rotate((0, 0, 0), axis, angle)
+            instance = instance.translate(tuple(part["position"]))
+            result.append(BuiltPart(f"{part['name']}_{index:03d}" if count > 1 else part["name"],
+                                    part["name"], op, instance, part["color"]))
+    return result
+
+
+def _mesh(part: BuiltPart, tolerance: float) -> Any:
+    import numpy as np
+    import trimesh
+    vertices, faces = part.shape.tessellate(tolerance, 0.15)
+    mesh = trimesh.Trimesh(vertices=np.array([[v.x, v.y, v.z] for v in vertices], dtype=float) / 1000,
+                           faces=np.asarray(faces, dtype=np.int64), process=True, validate=True)
+    if not mesh.is_watertight:
+        raise ValueError(f"Tessellation of {part.name} is not watertight")
+    # OCCT face triangulation orientation should agree with positive B-rep volume.
+    if mesh.volume < 0:
+        mesh.invert()
+    rgba = np.rint(np.array(part.color) * 255).astype(np.uint8)
+    mesh.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(
+        name=part.group, baseColorFactor=rgba, metallicFactor=.55, roughnessFactor=.4,
+        alphaMode="BLEND" if part.color[3] < 1 else "OPAQUE", doubleSided=False))
+    return mesh
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
+    """Atomically export STEP B-rep, metre-unit GLB, millimetre-unit STL, BOM and QA.
+
+    STEP stores the named assembly with colours; JSON is the editable feature
+    recipe. STL combines closed component meshes, which may touch or overlap and
+    is not automatically a manufacturing-ready fused part.
+    """
+    import cadquery as cq
+    import numpy as np
+    import trimesh
+    validated = validate_cad(spec)
+    payload = json.dumps(validated, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    output = Path(output_dir).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    snapshot = output / f"{validated['name']}-{digest[:16]}"
+    filenames = {"model_json": "model.json", "step": "model.step", "glb": "model.glb",
+                 "stl": "model.stl", "bom": "bom.json", "report": "validation.json"}
+    if snapshot.exists():
+        if not (snapshot / "model.json").is_file() or (snapshot / "model.json").read_bytes() != payload:
+            raise ValueError("Existing CAD snapshot has a mismatched recipe")
+        try:
+            report = json.loads((snapshot / "validation.json").read_text(encoding="utf-8"))
+            if any(not (snapshot / filename).is_file() for filename in filenames.values()):
+                raise ValueError("Incomplete CAD snapshot")
+            expected_hashes = set(filenames.values()) - {"validation.json"}
+            if set(report["sha256"]) != expected_hashes or report.get("spec_sha256") != digest:
+                raise ValueError("CAD snapshot receipt does not match its files and recipe")
+            if any(_sha(snapshot / filename) != checksum for filename, checksum in report["sha256"].items()):
+                raise ValueError("CAD snapshot checksum mismatch")
+        except (KeyError, json.JSONDecodeError, OSError) as exc:
+            raise ValueError("Invalid CAD snapshot receipt") from exc
+        return {key: str(snapshot / filename) for key, filename in filenames.items()}
+    parts = build_cad(validated)
+    assembly = cq.Assembly(name=validated["name"])
+    scene, bom = trimesh.Scene(), []
+    for part in parts:
+        assembly.add(part.shape, name=part.name, color=cq.Color(*part.color))
+        bounds = part.shape.BoundingBox()
+        # Relative linear tolerance limits preview complexity without altering STEP.
+        tolerance = max(.02, min(bounds.xlen, bounds.ylen, bounds.zlen) * .01)
+        mesh = _mesh(part, tolerance)
+        scene.add_geometry(mesh, node_name=part.name, geom_name=part.name)
+        bom.append({"name": part.name, "group": part.group, "operation": part.operation,
+                    "volume_mm3": part.shape.Volume(), "area_mm2": part.shape.Area(),
+                    "bounds_mm": [[bounds.xmin, bounds.ymin, bounds.zmin],
+                                  [bounds.xmax, bounds.ymax, bounds.zmax]],
+                    "color": part.color, "solid_valid": part.shape.isValid(),
+                    "preview_watertight": bool(mesh.is_watertight),
+                    "preview_linear_tolerance_mm": tolerance,
+                    "preview_faces": len(mesh.faces)})
+    staging = Path(tempfile.mkdtemp(prefix=".cad-", dir=output))
+    try:
+        (staging / "model.json").write_bytes(payload)
+        # The documented metadata exporter retains explicit product names and
+        # colours instead of depending on a CAD viewer's automatic node names.
+        from cadquery.occ_impl.exporters.assembly import exportStepMeta
+        if not exportStepMeta(assembly, str(staging / "model.step"), unit="MM"):
+            raise ValueError("OpenCascade did not complete the STEP assembly export")
+        # STEP re-import proves export integrity and checks each retained solid.
+        imported = cq.importers.importStep(str(staging / "model.step"))
+        solids = imported.solids().vals()
+        if len(solids) != len(parts) or any(not s.isValid() or s.Volume() <= 0 for s in solids):
+            raise ValueError("STEP round-trip lost or invalidated assembly solids")
+        source_volume = sum(entry["volume_mm3"] for entry in bom)
+        roundtrip_volume = sum(s.Volume() for s in solids)
+        if not math.isclose(source_volume, roundtrip_volume, rel_tol=1e-6, abs_tol=.01):
+            raise ValueError("STEP round-trip changed assembly volume")
+        (staging / "model.glb").write_bytes(scene.export(file_type="glb"))
+        combined = trimesh.util.concatenate(tuple(scene.geometry.values()))
+        combined.apply_scale(1000)
+        (staging / "model.stl").write_bytes(combined.export(file_type="stl"))
+        (staging / "bom.json").write_text(json.dumps({"units": "mm", "parts": bom}, indent=2), encoding="utf-8")
+        loaded = trimesh.load(staging / "model.glb", force="scene")
+        if len(loaded.geometry) != len(parts):
+            raise ValueError("GLB round-trip changed the named part count")
+        report = {"schema_version": 1, "model_name": validated["name"],
+                  "spec_sha256": digest, "feature_count": len(validated["parts"]),
+                  "solid_count": len(parts), "all_solids_valid": True,
+                  "all_preview_meshes_watertight": True, "step_roundtrip_verified": True,
+                  "step_roundtrip_solids": len(solids), "step_roundtrip_volume_mm3": roundtrip_volume,
+                  "source_volume_mm3": source_volume, "glb_roundtrip_parts": len(loaded.geometry),
+                  "glb_units": "m", "step_units": "mm", "stl_units": "mm",
+                  "bounds_mm": (np.asarray(scene.bounds) * 1000).tolist(),
+                  "cadquery_version": cq.__version__, "weights_updated": False,
+                  "engineering_design_verified": False,
+                  "assumptions": validated["assumptions"],
+                  "limitations": ["Hidden geometry and absent dimensions are assumptions.",
+                                  "Blade profiles are illustrative and have no aerodynamic validation.",
+                                  "Assembly interference, tolerances, loads and manufacturing suitability are not certified."],
+                  "sha256": {filename: _sha(staging / filename) for filename in filenames.values()
+                             if filename != "validation.json"}}
+        (staging / "validation.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            staging.rename(snapshot)
+        except OSError:
+            if not snapshot.exists():
+                raise
+            return export_cad(validated, output)
+    finally:
+        if staging.exists():
+            if staging.resolve().parent != output:
+                raise ValueError("Refusing to remove a staging directory outside the export folder")
+            shutil.rmtree(staging)
+    return {key: str(snapshot / filename) for key, filename in filenames.items()}

@@ -1,0 +1,816 @@
+{
+  "assumptions": [
+    "The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.",
+    "The combustor is an annular ring between the compressor and turbine sections.",
+    "Bypass duct surrounds the core flow path.",
+    "Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).",
+    "Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.",
+    "The nozzle is at the very rear exit.",
+    "Semantic concept recipe SHA256 f702b40aacd1ad354b6d5d8a02547d1cfe57f0bea784e6567637d5a092d50534. Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly.",
+    "Unmeasured internal proportions underwent 2 feasibility projections; see constraint-receipt.json for requested/used values.",
+    "This is a parameterized mechanical concept generator controlled by extracted facts. Hidden internals, proportions and blade profiles are procedural assumptions, not neural reconstruction or engineering verification.",
+    "Procedural axial assembly tool v1; source recipe SHA256 bda7250993a0b9bde8913449b96bbf0aca69d4ef91280f094b505fcff1949db6.",
+    "The caller supplies machine category, global dimensions, stage counts, axial intervals, radii and blade counts; the compiler expands only those groups.",
+    "External cover is a straight radial taper between supplied front/rear radii. Concept compiler overrides both covers to full 360-degree solids; transparent preview materials expose the interior.",
+    "Blade chord is min(45% radial span, 8% total length, 45% stage pitch); thickness is 7% chord. Centers at the axial ends are padded inward by 55% chord. Twist and sweep are illustrative tool defaults, not inferred aerodynamic design.",
+    "Compressor and turbine groups receive one illustrative guide row per rotor, with opposite twist and four additional blades (capped at 64). These guide rows are procedural assumptions.",
+    "Hubs, shaft axial span, inlet spinner, outlet centerbody and core cover extents are procedurally inferred proportions. No unseen dimensions are measured from an image by this compiler.",
+    "A turbofan with separated compressor and turbine groups receives two illustrative annular combustor walls in the gap. Other machine categories do not receive these walls.",
+    "This is a conceptual assembly. Bearings, cooling, seals, true blade airfoils, assembly interference, tolerances, loads, fluid performance and manufacturing suitability are not verified.",
+    "All cover and combustor-wall geometry is complete around 360 degrees. A preview transparency setting does not remove physical casing material."
+  ],
+  "name": "Concept_Turbofan_Longitudinal_Section",
+  "parts": [
+    {
+      "color": [
+        0.62,
+        0.69,
+        0.77,
+        0.15
+      ],
+      "name": "outer_cover",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            592.8,
+            0.0
+          ],
+          [
+            600.0,
+            0.0
+          ],
+          [
+            450.0,
+            2400.0
+          ],
+          [
+            442.8,
+            2400.0
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.82,
+        0.65,
+        0.27,
+        1.0
+      ],
+      "name": "main_shaft",
+      "operation": "cylinder",
+      "parameters": {
+        "height": 2208.0,
+        "radius": 30.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        96.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.4,
+        0.52,
+        0.63,
+        0.25
+      ],
+      "name": "core_cover",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            262.8,
+            0.0
+          ],
+          [
+            270.0,
+            0.0
+          ],
+          [
+            270.0,
+            1584.0
+          ],
+          [
+            262.8,
+            1584.0
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        360.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.45,
+        0.7,
+        0.84,
+        1.0
+      ],
+      "name": "g0_fan_s0_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 34.56,
+        "inner_radius": 30.3,
+        "outer_radius": 125.1
+      },
+      "position": [
+        0.0,
+        0.0,
+        222.72
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.45,
+        0.7,
+        0.84,
+        1.0
+      ],
+      "name": "g0_fan_s0_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 108.0,
+        "count": 16,
+        "root_radius": 121.5,
+        "sweep": 48.0,
+        "thickness": 7.5600000000000005,
+        "tip_radius": 540.0,
+        "twist_deg": 40.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        240.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s0_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 17.28,
+        "inner_radius": 30.3,
+        "outer_radius": 119.52
+      },
+      "position": [
+        0.0,
+        0.0,
+        471.36
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s0_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 54.0,
+        "count": 16,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 3.7800000000000002,
+        "tip_radius": 252.0,
+        "twist_deg": 25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        480.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.69,
+        0.74,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s0_guide",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 35.1,
+        "count": 20,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 3.0240000000000005,
+        "tip_radius": 252.0,
+        "twist_deg": -25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        447.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s1_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 17.28,
+        "inner_radius": 30.3,
+        "outer_radius": 119.52
+      },
+      "position": [
+        0.0,
+        0.0,
+        591.36
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s1_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 54.0,
+        "count": 16,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 3.7800000000000002,
+        "tip_radius": 241.92,
+        "twist_deg": 25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        600.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.69,
+        0.74,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s1_guide",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 35.1,
+        "count": 20,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 3.0240000000000005,
+        "tip_radius": 241.92,
+        "twist_deg": -25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        567.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s2_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 16.69248,
+        "inner_radius": 30.3,
+        "outer_radius": 119.52
+      },
+      "position": [
+        0.0,
+        0.0,
+        711.65376
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s2_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 52.164,
+        "count": 16,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 3.6514800000000003,
+        "tip_radius": 231.84,
+        "twist_deg": 25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        720.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.69,
+        0.74,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s2_guide",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 33.906600000000005,
+        "count": 20,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 2.9211840000000002,
+        "tip_radius": 231.84,
+        "twist_deg": -25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        687.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s3_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 15.240959999999998,
+        "inner_radius": 30.3,
+        "outer_radius": 119.52
+      },
+      "position": [
+        0.0,
+        0.0,
+        832.37952
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.31,
+        0.61,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s3_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 47.62799999999999,
+        "count": 16,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 3.33396,
+        "tip_radius": 221.76,
+        "twist_deg": 25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        840.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.69,
+        0.74,
+        0.78,
+        1.0
+      ],
+      "name": "g1_compressor_s3_guide",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 30.958199999999998,
+        "count": 20,
+        "root_radius": 115.92,
+        "sweep": 0.0,
+        "thickness": 2.667168,
+        "tip_radius": 221.76,
+        "twist_deg": -25.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        807.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.86,
+        0.44,
+        0.23,
+        1.0
+      ],
+      "name": "g2_turbine_s0_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 17.4680064,
+        "inner_radius": 30.3,
+        "outer_radius": 135.0144
+      },
+      "position": [
+        0.0,
+        0.0,
+        1575.2659968
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.86,
+        0.44,
+        0.23,
+        1.0
+      ],
+      "name": "g2_turbine_s0_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 54.58752,
+        "count": 16,
+        "root_radius": 131.4144,
+        "sweep": 0.0,
+        "thickness": 3.8211264000000003,
+        "tip_radius": 252.72,
+        "twist_deg": 28.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        1584.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.69,
+        0.74,
+        0.78,
+        1.0
+      ],
+      "name": "g2_turbine_s0_guide",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 35.481888,
+        "count": 20,
+        "root_radius": 131.4144,
+        "sweep": 0.0,
+        "thickness": 3.0569011200000005,
+        "tip_radius": 252.72,
+        "twist_deg": -28.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        1538.64
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.86,
+        0.44,
+        0.23,
+        1.0
+      ],
+      "name": "g2_turbine_s1_hub",
+      "operation": "tube",
+      "parameters": {
+        "height": 18.090086400000004,
+        "inner_radius": 30.3,
+        "outer_radius": 135.0144
+      },
+      "position": [
+        0.0,
+        0.0,
+        1742.9549568
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.86,
+        0.44,
+        0.23,
+        1.0
+      ],
+      "name": "g2_turbine_s1_blades",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 56.53152000000001,
+        "count": 16,
+        "root_radius": 131.4144,
+        "sweep": 0.0,
+        "thickness": 3.957206400000001,
+        "tip_radius": 257.04,
+        "twist_deg": 28.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        1752.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.69,
+        0.74,
+        0.78,
+        1.0
+      ],
+      "name": "g2_turbine_s1_guide",
+      "operation": "blade_row",
+      "parameters": {
+        "chord": 36.74548800000001,
+        "count": 20,
+        "root_radius": 131.4144,
+        "sweep": 0.0,
+        "thickness": 3.165765120000001,
+        "tip_radius": 257.04,
+        "twist_deg": -28.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        1706.64
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.7,
+        0.75,
+        0.8,
+        1.0
+      ],
+      "name": "inlet_spinner",
+      "operation": "cone",
+      "parameters": {
+        "height": 240.0,
+        "radius_bottom": 0.0,
+        "radius_top": 115.425
+      },
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.65,
+        0.65,
+        0.66,
+        1.0
+      ],
+      "name": "outlet_centerbody",
+      "operation": "cone",
+      "parameters": {
+        "height": 550.8,
+        "radius_bottom": 105.13152000000001,
+        "radius_top": 9.0
+      },
+      "position": [
+        0.0,
+        0.0,
+        1849.2
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.83,
+        0.38,
+        0.17,
+        0.25
+      ],
+      "name": "combustor_outer_wall",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            238.68,
+            0.0
+          ],
+          [
+            243.0,
+            0.0
+          ],
+          [
+            243.0,
+            552.0
+          ],
+          [
+            238.68,
+            552.0
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        936.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "color": [
+        0.83,
+        0.38,
+        0.17,
+        0.25
+      ],
+      "name": "combustor_inner_wall",
+      "operation": "revolve",
+      "parameters": {
+        "angle": 360.0,
+        "profile": [
+          [
+            111.78,
+            0.0
+          ],
+          [
+            116.1,
+            0.0
+          ],
+          [
+            116.1,
+            552.0
+          ],
+          [
+            111.78,
+            552.0
+          ]
+        ]
+      },
+      "position": [
+        0.0,
+        0.0,
+        936.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "units": "mm"
+}

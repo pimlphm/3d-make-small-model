@@ -1,0 +1,26 @@
+{
+  "assumptions": [
+    "The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.",
+    "The combustor is an annular ring between the compressor and turbine sections.",
+    "Bypass duct surrounds the core flow path.",
+    "Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).",
+    "Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.",
+    "The nozzle is at the very rear exit."
+  ],
+  "compressor_blade_count": 16,
+  "compressor_end_fraction": 0.35,
+  "compressor_stages": 4,
+  "compressor_start_fraction": 0.2,
+  "core_ratio": 0.45,
+  "diameter_mm": 1200.0,
+  "fan_blade_count": 16,
+  "length_mm": 2400.0,
+  "model_kind": "turbofan",
+  "name": "Concept_Turbofan_Longitudinal_Section",
+  "rear_ratio": 0.75,
+  "shaft_ratio": 0.05,
+  "turbine_blade_count": 16,
+  "turbine_end_fraction": 0.7,
+  "turbine_stages": 2,
+  "turbine_start_fraction": 0.5
+}

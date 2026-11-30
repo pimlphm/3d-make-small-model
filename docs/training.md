@@ -84,3 +84,10 @@ The saved adapter uses the Hugging Face PEFT format. To deploy updated weights t
 - [TRL GRPO 1.19.0](https://huggingface.co/docs/trl/v1.19.0/en/grpo_trainer)
 - [Transformers Qwen3.5 text model](https://huggingface.co/docs/transformers/model_doc/qwen3_5)
 - [PEFT quantization and QLoRA](https://huggingface.co/docs/peft/main/en/developer_guides/quantization)
+
+## Windows native-library process boundary
+
+Run training through its separate CLI/PowerShell process. This tested Windows
+environment can stall in `LoadLibraryExW` when CUDA PyTorch is imported after
+OpenCascade in the same interpreter. The local Studio imports CAD only; training
+entry points and the optional trainer API check use a separate interpreter.

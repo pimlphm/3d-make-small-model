@@ -1,0 +1,162 @@
+{
+  "source": "actual-local-ollama-image-call-followed-by-disclosed-procedural-cad-tool",
+  "input": "../sketch-engine.png",
+  "input_kind": "independently-authored-synthetic-benchmark-sketch",
+  "image": {
+    "original_sha256": "0e2bd3243352d3fa9dd8e322bc3f11c3656a3f02b4bf09b038e8f99e7aa39d06",
+    "original_bytes": 31864,
+    "original_dimensions": [
+      1280,
+      680
+    ],
+    "model_dimensions": [
+      768,
+      408
+    ],
+    "model_image_sha256": "45d470dac2b37f0f73949d166245ccf03c028f2b42fc6fc40484723782ace483",
+    "model_image_format": "PNG"
+  },
+  "model": "make3d:9b-vision",
+  "language_sha256": "8cf793a36e62fb078ac05c2e1bdb2121ff94736dccbede7cf81b76346e868949",
+  "projector_sha256": "f8d09a6d00ee3318c58f142a62a628346384a878d2f830f470a0483a49690a5e",
+  "weights_updated": false,
+  "workflow_selection": {
+    "observed_features": [
+      "FAN",
+      "COMPRESSOR 4 ROWS",
+      "COMBUSTOR",
+      "TURBINE 2 ROWS"
+    ],
+    "reason": "The drawing explicitly labels a FAN, COMPRESSOR with multiple rows, COMBUSTOR, and TURBINE with multiple rows arranged around a central SHAFT. This is the defining structure of an axial turbofan engine.",
+    "workflow": "axial_assembly"
+  },
+  "prompt": "Build a detailed concept CAD assembly from the attached sketch. Honor readable dimensions and component counts. Clearly state inferred or hidden details.",
+  "observed_features": [
+    "FAN",
+    "COMPRESSOR 4 ROWS",
+    "COMBUSTOR",
+    "TURBINE 2 ROWS"
+  ],
+  "interpretation": "A single-stage fan drives four compressor stages and two turbine stages within a 1200 mm diameter, 2400 mm long ducted turbofan.",
+  "generation_options": {
+    "temperature": 0.5,
+    "repeat_penalty": 1.1,
+    "seed": 0,
+    "num_ctx": 4096,
+    "num_predict": 1200
+  },
+  "system_prompt_sha256": "5eea9080c253091240f53a8554185d653d53c349f6bc2928354e93e24a4dde0f",
+  "schema_sha256": "b36f14b2fc9402b217e66da5a76136559d4ade096ad7f5c066cdac92caee09e4",
+  "attempt_count": 1,
+  "attempts": [
+    {
+      "attempt": 1,
+      "content": "{\n \"interpretation\": \"A single-stage fan drives four compressor stages and two turbine stages within a 1200 mm diameter, 2400 mm long ducted turbofan.\",\n \"observed_features\": [\n \"FAN\",\n \"COMPRESSOR 4 ROWS\",\n \"COMBUSTOR\",\n \"TURBINE 2 ROWS\"\n ],\n \"recipe\": {\n \"assumptions\": [\n \"The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.\",\n \"The combustor is an annular ring between the compressor and turbine sections.\",\n \"Bypass duct surrounds the core flow path.\",\n \"Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).\",\n \"Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.\",\n \"The nozzle is at the very rear exit.\"\n ],\n \"compressor_blade_count\": 16,\n \"compressor_end_fraction\": 0.35,\n \"compressor_stages\": 4,\n \"compressor_start_fraction\": 0.2,\n \"core_ratio\": 0.45,\n \"diameter_mm\": 1200,\n \"fan_blade_count\": 16,\n \"length_mm\": 2400,\n \"model_kind\": \"turbofan\",\n \"name\": \"Concept_Turbofan_Longitudinal_Section\",\n \"rear_ratio\": 0.75,\n \"shaft_ratio\": 0.05,\n \"turbine_blade_count\": 16,\n \"turbine_end_fraction\": 0.7,\n \"turbine_stages\": 2,\n \"turbine_start_fraction\": 0.5\n }\n}",
+      "model": "make3d:9b-vision",
+      "done": true,
+      "done_reason": "stop",
+      "eval_count": 430,
+      "eval_duration": 53976946000,
+      "prompt_eval_count": 848,
+      "total_duration": 84090653400,
+      "validation_passed": true,
+      "geometry_validated": true
+    }
+  ],
+  "recipe": {
+    "name": "Concept_Turbofan_Longitudinal_Section",
+    "model_kind": "turbofan",
+    "length_mm": 2400.0,
+    "diameter_mm": 1200.0,
+    "compressor_stages": 4,
+    "turbine_stages": 2,
+    "fan_blade_count": 16,
+    "compressor_blade_count": 16,
+    "turbine_blade_count": 16,
+    "core_ratio": 0.45,
+    "shaft_ratio": 0.05,
+    "rear_ratio": 0.75,
+    "compressor_start_fraction": 0.2,
+    "compressor_end_fraction": 0.35,
+    "turbine_start_fraction": 0.5,
+    "turbine_end_fraction": 0.7,
+    "assumptions": [
+      "The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.",
+      "The combustor is an annular ring between the compressor and turbine sections.",
+      "Bypass duct surrounds the core flow path.",
+      "Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).",
+      "Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.",
+      "The nozzle is at the very rear exit."
+    ]
+  },
+  "procedural_tool": {
+    "name": "semantic-axial-concept",
+    "tool_version": 1,
+    "neural_reconstruction": false,
+    "recipe_sha256": "2d27c6551a32b30ab2dedd957b82e3723757ebf0c43184624c22416999f18d73",
+    "expanded_spec_sha256": "3bd7b44ea14e982137ca3e49ec184c8dbf672782aac82a3a7c4548a45f1c30d5",
+    "inferred_defaults": [
+      "Maximum external radius is supplied diameter/2; wall thickness is 1.2% of that radius.",
+      "Core, shaft, rear radii and axial intervals are unmeasured concept proportions with disclosed feasibility projections.",
+      "Turbofan implies one front fan at min(10% length, half the compressor start). No other family receives a fan.",
+      "Compressor tip radius tapers from core_radius-2.5*wall to 88% of that radius; turbine tips expand from core_radius-2.4*wall to core_radius-1.8*wall.",
+      "Rotor root radii clear the shaft; chord, twist, thickness, hubs, guide rows and centerbodies use the public axial-tool rules.",
+      "All casing and combustion-wall revolutions are full 360-degree solids. GLB transparency reveals the interior without removing casing geometry."
+    ],
+    "constraint_corrections": [
+      {
+        "field": "turbine_start_fraction",
+        "requested": 0.5,
+        "used": 0.66,
+        "reason": "Keep turbine stages behind the compressor with a combustion gap"
+      },
+      {
+        "field": "turbine_end_fraction",
+        "requested": 0.7,
+        "used": 0.73,
+        "reason": "Provide ordered turbine stages and an outlet region"
+      }
+    ],
+    "preserved_facts": {
+      "length_mm": 2400.0,
+      "diameter_mm": 1200.0,
+      "compressor_stages": 4,
+      "turbine_stages": 2
+    },
+    "model_supplied_fields": [
+      "name",
+      "model_kind",
+      "length_mm",
+      "diameter_mm",
+      "compressor_stages",
+      "turbine_stages",
+      "fan_blade_count",
+      "compressor_blade_count",
+      "turbine_blade_count",
+      "core_ratio",
+      "shaft_ratio",
+      "rear_ratio",
+      "compressor_start_fraction",
+      "compressor_end_fraction",
+      "turbine_start_fraction",
+      "turbine_end_fraction",
+      "assumptions"
+    ]
+  },
+  "recipe_and_export_seconds": 159.469,
+  "full_http_workflow_seconds": 204,
+  "files": {
+    "model_json": "model.json",
+    "step": "model.step",
+    "glb": "model.glb",
+    "stl": "model.stl",
+    "bom": "bom.json",
+    "report": "validation.json",
+    "semantic_recipe": "semantic-recipe.json",
+    "axial_recipe": "expanded-axial-recipe.json",
+    "constraint_receipt": "constraint-receipt.json"
+  },
+  "scope": "Concept assembly; hidden internals and non-dimensioned proportions are inferred. General neural reconstruction and engineering design are not claimed.",
+  "ollama_version": "0.40.16",
+  "cadquery_version": "2.8.0"
+}

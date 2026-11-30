@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.png binary
+*.glb binary
+*.stl binary
+*.gguf binary
+
+# Preserve exported bytes so the supplied validation checksums remain valid.
+examples/generated-engine/** -text whitespace=cr-at-eol linguist-generated=true
+examples/generated-engine/*.step binary
+
+# Preserve the upstream formatting of bundled third-party source files.
+src/make3d/static/vendor/** -whitespace

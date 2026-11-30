@@ -9,13 +9,17 @@
   "rea_version": "6.10.1",
   "rea_real_capture_records": 19,
   "rea_state_read_tools": 2,
-  "rea_confirmed_write_effects": ["create", "delete", "update"],
+  "rea_confirmed_write_effects": [
+    "create",
+    "delete",
+    "update"
+  ],
   "rea_withheld_writes": 0,
   "rea_unrecorded_create_body_verified": true,
   "rea_delete_readback_404_verified": true,
   "rea_reset_verified": true,
   "installed_sft_grpo_api_verification": true,
-  "tests_passed": 24,
+  "tests_passed": 94,
   "subtests_passed": 11,
   "tests_skipped": 0,
   "torch": "2.14.1+cu130",
@@ -26,5 +30,72 @@
   "grpo_readiness": true,
   "teacher_plan_sft_readiness": true,
   "target_model_weights_updated": false,
-  "target_9b_training_memory_fit_verified": false
+  "target_9b_training_memory_fit_verified": false,
+  "sketch_cad": {
+    "source_version": "0.2.0",
+    "ollama_version": "0.40.16",
+    "cadquery_version": "2.8.0",
+    "model": "make3d:9b-vision",
+    "language_weights_unchanged": true,
+    "actual_image_input_verified": true,
+    "engine_input_kind": "independently-authored synthetic benchmark sketch",
+    "engine_auto_tool_selection_verified": true,
+    "engine_semantic_facts": {
+      "length_mm": 2400.0,
+      "diameter_mm": 1200.0,
+      "compressor_stages": 4,
+      "turbine_stages": 2
+    },
+    "engine_feature_groups": 27,
+    "engine_solid_count": 246,
+    "engine_all_solids_valid": true,
+    "engine_step_roundtrip_verified": true,
+    "engine_full_http_workflow_seconds": 204,
+    "engine_recipe_attempts": 1,
+    "all_casings_full_360_degrees": true,
+    "browser_webgl_preview_verified": true,
+    "browser_parameter_edit": {
+      "source": "actual-browser-overall-parameter-form-and-local-http-rebuild",
+      "parent_example": "../examples/generated-engine/inference.json",
+      "uses_model_inference_for_edit": false,
+      "original_facts": {
+        "length_mm": 2400.0,
+        "diameter_mm": 1200.0,
+        "compressor_stages": 4,
+        "turbine_stages": 2
+      },
+      "edited_facts": {
+        "length_mm": 1800.0,
+        "diameter_mm": 900.0,
+        "compressor_stages": 2,
+        "turbine_stages": 1
+      },
+      "edited_solid_count": 135,
+      "edited_bounds_mm": [
+        [
+          -450.0,
+          -450.0,
+          0.0
+        ],
+        [
+          450.0,
+          450.0,
+          1800.0
+        ]
+      ],
+      "step_roundtrip_verified": true,
+      "edit_source": "user-edited-concept-recipe",
+      "parent_run_preserved": true,
+      "weights_updated": false
+    },
+    "generic_held_out_bracket_route_correct": true,
+    "generic_held_out_bracket_fidelity_passed": false,
+    "generic_known_failure": "Positive cylinders were emitted for holes and an L-section became rectangular; result rejected.",
+    "test_process_boundary": "Optional Windows CUDA Torch trainer API checks run in a fresh interpreter to avoid OpenCascade/DLL-loader interaction.",
+    "software_main_tests": 94,
+    "software_subtests": 11,
+    "junit_testcases": 105,
+    "general_neural_3d_reconstruction_claimed": false,
+    "engineering_design_verified": false
+  }
 }

@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "model_name": "Concept_Turbofan_Longitudinal_Section",
+  "spec_sha256": "83af36effa22fa472bea0d05f1ca5a197d0164a4b7941d03218a52e125d7a8ed",
+  "feature_count": 27,
+  "solid_count": 246,
+  "all_solids_valid": true,
+  "all_preview_meshes_watertight": true,
+  "step_roundtrip_verified": true,
+  "step_roundtrip_solids": 246,
+  "step_roundtrip_volume_mm3": 108092635.51312129,
+  "source_volume_mm3": 108092635.51317789,
+  "glb_roundtrip_parts": 246,
+  "glb_units": "m",
+  "step_units": "mm",
+  "stl_units": "mm",
+  "bounds_mm": [
+    [
+      -600.0,
+      -600.0,
+      0.0
+    ],
+    [
+      600.0,
+      600.0,
+      2400.0
+    ]
+  ],
+  "cadquery_version": "2.8.0",
+  "weights_updated": false,
+  "engineering_design_verified": false,
+  "assumptions": [
+    "The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.",
+    "The combustor is an annular ring between the compressor and turbine sections.",
+    "Bypass duct surrounds the core flow path.",
+    "Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).",
+    "Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.",
+    "The nozzle is at the very rear exit.",
+    "Semantic concept recipe SHA256 f702b40aacd1ad354b6d5d8a02547d1cfe57f0bea784e6567637d5a092d50534. Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly.",
+    "Unmeasured internal proportions underwent 2 feasibility projections; see constraint-receipt.json for requested/used values.",
+    "This is a parameterized mechanical concept generator controlled by extracted facts. Hidden internals, proportions and blade profiles are procedural assumptions, not neural reconstruction or engineering verification.",
+    "Procedural axial assembly tool v1; source recipe SHA256 bda7250993a0b9bde8913449b96bbf0aca69d4ef91280f094b505fcff1949db6.",
+    "The caller supplies machine category, global dimensions, stage counts, axial intervals, radii and blade counts; the compiler expands only those groups.",
+    "External cover is a straight radial taper between supplied front/rear radii. Concept compiler overrides both covers to full 360-degree solids; transparent preview materials expose the interior.",
+    "Blade chord is min(45% radial span, 8% total length, 45% stage pitch); thickness is 7% chord. Centers at the axial ends are padded inward by 55% chord. Twist and sweep are illustrative tool defaults, not inferred aerodynamic design.",
+    "Compressor and turbine groups receive one illustrative guide row per rotor, with opposite twist and four additional blades (capped at 64). These guide rows are procedural assumptions.",
+    "Hubs, shaft axial span, inlet spinner, outlet centerbody and core cover extents are procedurally inferred proportions. No unseen dimensions are measured from an image by this compiler.",
+    "A turbofan with separated compressor and turbine groups receives two illustrative annular combustor walls in the gap. Other machine categories do not receive these walls.",
+    "This is a conceptual assembly. Bearings, cooling, seals, true blade airfoils, assembly interference, tolerances, loads, fluid performance and manufacturing suitability are not verified.",
+    "All cover and combustor-wall geometry is complete around 360 degrees. A preview transparency setting does not remove physical casing material."
+  ],
+  "limitations": [
+    "Hidden geometry and absent dimensions are assumptions.",
+    "Blade profiles are illustrative and have no aerodynamic validation.",
+    "Assembly interference, tolerances, loads and manufacturing suitability are not certified."
+  ],
+  "sha256": {
+    "model.json": "83af36effa22fa472bea0d05f1ca5a197d0164a4b7941d03218a52e125d7a8ed",
+    "model.step": "676ec2376a7775aa30b93bbcbdbf8e0581636ede8d4e6aaf35564103c3a54557",
+    "model.glb": "b3be84c5b5ad0ae76b88151e1058439e986f8b344d6f9a6f7d1363591d3f874b",
+    "model.stl": "3bffc0aaa81cb3cb5ff022b09b3a67c55541febc6e6e89fbdc2fd7016f66d6a6",
+    "bom.json": "226c5ee6efa71144fdb6bdc1291e59ef7d4462a67d5e041f1e698515b4b722d0"
+  }
+}

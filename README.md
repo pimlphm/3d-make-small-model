@@ -1,8 +1,39 @@
 # 3D Make 小模型
 
-本项目将 9B 本地语言模型接入可检查的三维场景工具，提供文本建模、参数编辑、GLB 导出、任务评分和教师示例收集。模型通过 Ollama 返回受 JSON Schema 约束的场景，几何工具验证对象参数后生成网格。
+本项目将 9B 本地模型接入可检查的三维工具，提供草图建模、参数化 CAD 装配、文本场景、任务评分和教师示例收集。模型通过 Ollama 返回受 JSON Schema 约束的建模参数，本地几何工具验证并生成实体和网格。
 
-当前版本支持长方体、球体和圆柱体，采用米为单位、Z 轴向上的右手坐标系。场景包含最多 32 个对象，支持位置、尺寸和 RGBA 颜色。本项目适合研究模型工具使用和可验证的构型任务。
+草图工作室使用同一份 9B 语言 GGUF 加同源视觉投影器，通过真实图片输入生成概念 CAD 装配，支持旋转剖面、拉伸、管壳、锥体、叶片阵列、孔与切槽。结果包括 STEP、GLB、STL、参数 JSON 和 BOM，可在本地网页预览和修改。它不保证从单张图片恢复真实不可见结构，推断尺寸和细节会记录在结果中。
+
+原有基础场景接口支持长方体、球体和圆柱体，最多 32 个对象，采用米为单位、Z 轴向上的右手坐标系。新的实体 CAD 接口使用毫米，GLB 导出时转换为米。两种接口和各自的验证范围见 [草图与 CAD 说明](docs/sketch-cad.md)。
+
+## 草图工作室
+
+在已配置 Python 的项目中安装 `.[cad]`，使用 `scripts/enable_vision.py --help` 将经过哈希校验的原始语言 GGUF 与同源投影器导入本地 Ollama，创建 `make3d:9b-vision`。
+
+~~~powershell
+python -m pip install -e ".[cad]"
+make3d studio --out G:\3DMake\runs\studio --port 8768
+~~~
+
+打开 `http://127.0.0.1:8768`，上传草图并补充尺寸或要求。也可以使用命令行：
+
+~~~powershell
+make3d sketch examples\sketch-engine.png "按草图生成概念装配，保留可读尺寸和级数，注明推断" --out G:\3DMake\runs\engine
+~~~
+
+`examples/sketch-engine.png` 和 `examples/sketch-bracket.png` 是独立创作的合成测试线稿。默认流程由同一个本地视觉模型根据图片选择工具：轴向旋转机械使用紧凑参数配方，其他物体使用通用 CAD 操作。轴系工具按公开规则展开重复部件，原始模型配方、展开后的 CAD 和程序补全假设分别保存。参数 JSON 可通过工作室修改重建，或用 `make3d cad <model.json> --out <folder>` 重新导出。`--workflow cad` 与 `--workflow axial` 可明确选择路径。
+
+## 已验证的发动机示例
+
+同一份 9B 语言 GGUF 加同源视觉投影器，通过本地 Ollama 读取 [示例草图](examples/sketch-engine.png)，提出 **2400 mm 总长、1200 mm 直径、4 级压气机和 2 级涡轮**。公开的参数化工具展开为 **27 个特征组、246 个实体**，完整壳体保留 360° 几何。STEP 重读保留实体数量和体积，GLB 重读保留 246 个部件。整条本地 HTTP 流程用时约 204 秒，配方首次生成即通过验证。
+
+![本地模型读取草图后，由参数化工具展开的发动机概念装配](examples/generated-engine/preview.png)
+
+[STEP 实体装配](examples/generated-engine/model.step) · [GLB](examples/generated-engine/model.glb) · [模型读取的图纸参数](examples/generated-engine/semantic-recipe.json) · [实际推理记录](examples/generated-engine/inference.json) · [约束修正](examples/generated-engine/constraint-receipt.json) · [几何验证](examples/generated-engine/validation.json)
+
+图像识别与几何构造分别记录。内部比例、叶型、导叶与未画出的细节采用已披露的概念规则；这份合成线稿示例不代表任意手绘实拍的还原率，也不构成气动、强度或制造验证。
+
+通用 CAD 草图路径仍为实验功能。留出的支架草图被正确分到通用工具，但模型曾将孔生成正圆柱、把 L 形截面生成矩形，因此该结果未通过草图忠实度检查。能导出有效 STEP 仅证明实体有效；复杂通用草图仍需人工核对。
 
 ## 本地运行
 
@@ -26,6 +57,10 @@ py -3.11 -m venv .venv
 ~~~powershell
 $env:OLLAMA_MODELS='G:\3DMake\models\ollama'
 $env:OLLAMA_HOST='127.0.0.1:11435'
+$env:OLLAMA_FLASH_ATTENTION='false'
+$env:LLAMA_ARG_IMAGE_MAX_TOKENS='512'
+$env:LLAMA_ARG_IMAGE_MIN_TOKENS='64'
+$env:LLAMA_ARG_MTMD_BATCH_MAX_TOKENS='512'
 $env:HOME='G:\3DMake\runtime\home'
 $env:USERPROFILE=$env:HOME
 $env:LOCALAPPDATA='G:\3DMake\runtime\home\AppData\Local'

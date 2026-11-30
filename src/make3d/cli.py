@@ -1,11 +1,8 @@
-"""Generate a local GLB or serve and record the editable scene API."""
+"""Build local 3D scenes and sketch-based CAD assemblies with Ollama."""
 
 import argparse
 import json
 from pathlib import Path
-
-from .ollama import generate_scene
-from .scene import export_scene
 
 
 def main():
@@ -35,8 +32,32 @@ def main():
     practice_parser.add_argument("--model", default="make3d:9b-q4")
     practice_parser.add_argument("--endpoint")
     practice_parser.add_argument("--rea-endpoint", default="http://127.0.0.1:8767")
+    sketch = sub.add_parser("sketch", help="Build a concept CAD assembly from a reference sketch using Ollama vision")
+    sketch.add_argument("image", type=Path)
+    sketch.add_argument("prompt", nargs="?", default="Build a concept model from this sketch. State any inferred dimensions and hidden features.")
+    sketch.add_argument("--out", type=Path, required=True)
+    sketch.add_argument("--model", default="make3d:9b-vision")
+    sketch.add_argument("--endpoint")
+    sketch.add_argument("--seed", type=int, default=0)
+    sketch.add_argument("--workflow", choices=["auto", "cad", "axial"], default="auto")
+    studio = sub.add_parser("studio", help="Open the local sketch upload and CAD preview server")
+    studio.add_argument("--out", type=Path, required=True)
+    studio.add_argument("--port", type=int, default=8768)
+    studio.add_argument("--model", default="make3d:9b-vision")
+    studio.add_argument("--endpoint")
+    cad = sub.add_parser("cad", help="Export a validated editable CAD JSON specification")
+    cad.add_argument("spec", type=Path)
+    cad.add_argument("--out", type=Path, required=True)
+    axial = sub.add_parser("axial", help="Expand an explicit axial-machine recipe into CAD")
+    axial.add_argument("recipe", type=Path)
+    axial.add_argument("--out", type=Path, required=True)
+    concept = sub.add_parser("concept", help="Rebuild a semantic axial-machine concept recipe")
+    concept.add_argument("recipe", type=Path)
+    concept.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "generate":
+        from .ollama import generate_scene
+        from .scene import export_scene
         scene, metrics = generate_scene(args.prompt, endpoint=args.endpoint, model=args.model, seed=args.seed)
         result = export_scene(scene, args.out)
         print(json.dumps({"files": result, "metrics": metrics}, ensure_ascii=False))
@@ -52,6 +73,23 @@ def main():
     elif args.command == "practice":
         from .rea import practice
         print(json.dumps(practice(args.prompt, args.out, args.model, args.endpoint, args.rea_endpoint)))
+    elif args.command == "sketch":
+        from .sketch import build_sketch
+        print(json.dumps(build_sketch(args.image, args.prompt, args.out,
+                         model=args.model, endpoint=args.endpoint, seed=args.seed,
+                         workflow=args.workflow), ensure_ascii=False))
+    elif args.command == "studio":
+        from .studio import serve_studio
+        serve_studio(args.out, args.port, endpoint=args.endpoint, model=args.model)
+    elif args.command == "cad":
+        from .cad import export_cad
+        print(json.dumps(export_cad(json.loads(args.spec.read_text(encoding="utf-8")), args.out), ensure_ascii=False))
+    elif args.command == "axial":
+        from .mechanical import export_axial_recipe
+        print(json.dumps(export_axial_recipe(json.loads(args.recipe.read_text(encoding="utf-8")), args.out), ensure_ascii=False))
+    elif args.command == "concept":
+        from .concept import export_concept_recipe
+        print(json.dumps(export_concept_recipe(json.loads(args.recipe.read_text(encoding="utf-8")), args.out), ensure_ascii=False))
 
 
 if __name__ == "__main__":

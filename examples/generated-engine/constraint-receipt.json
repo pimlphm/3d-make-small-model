@@ -1,0 +1,43 @@
+{
+  "axial_recipe_sha256": "bda7250993a0b9bde8913449b96bbf0aca69d4ef91280f094b505fcff1949db6",
+  "cad_postprocessing": "Covers and combustor walls changed from axial-tool visualization cutaways to full 360-degree solids with transparent GLB materials.",
+  "corrections": [
+    {
+      "field": "turbine_start_fraction",
+      "reason": "Keep turbine stages behind the compressor with a combustion gap",
+      "requested": 0.5,
+      "used": 0.66
+    },
+    {
+      "field": "turbine_end_fraction",
+      "reason": "Provide ordered turbine stages and an outlet region",
+      "requested": 0.7,
+      "used": 0.73
+    }
+  ],
+  "engineering_design_verified": false,
+  "expanded_axial_recipe": "expanded-axial-recipe.json",
+  "expanded_solids": 246,
+  "feature_count": 27,
+  "general_neural_reconstruction": false,
+  "preserved_observations": {
+    "compressor_stages": 4,
+    "diameter_mm": 1200.0,
+    "length_mm": 2400.0,
+    "turbine_stages": 2
+  },
+  "preserved_rear_radius_ratio": 0.75,
+  "procedural_defaults": [
+    "Maximum external radius is supplied diameter/2; wall thickness is 1.2% of that radius.",
+    "Core, shaft, rear radii and axial intervals are unmeasured concept proportions with disclosed feasibility projections.",
+    "Turbofan implies one front fan at min(10% length, half the compressor start). No other family receives a fan.",
+    "Compressor tip radius tapers from core_radius-2.5*wall to 88% of that radius; turbine tips expand from core_radius-2.4*wall to core_radius-1.8*wall.",
+    "Rotor root radii clear the shaft; chord, twist, thickness, hubs, guide rows and centerbodies use the public axial-tool rules.",
+    "All casing and combustion-wall revolutions are full 360-degree solids. GLB transparency reveals the interior without removing casing geometry."
+  ],
+  "source_recipe": "semantic-recipe.json",
+  "source_recipe_sha256": "f702b40aacd1ad354b6d5d8a02547d1cfe57f0bea784e6567637d5a092d50534",
+  "tool": "semantic-machine-concept",
+  "tool_version": 1,
+  "weights_updated": false
+}

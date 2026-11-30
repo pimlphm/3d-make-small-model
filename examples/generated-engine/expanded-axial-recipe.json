@@ -1,0 +1,59 @@
+{
+  "assumptions": [
+    "The fan is a single axial row; the compressor has four distinct rotor rows; the turbine has two distinct rotor rows.",
+    "The combustor is an annular ring between the compressor and turbine sections.",
+    "Bypass duct surrounds the core flow path.",
+    "Shaft ratio is inferred as low (approx 0.05), core ratio moderate (approx 0.4-0.6).",
+    "Compressor_start_fraction approx 0.2, Compressor_end_fraction approx 0.35, Turbine_start_fraction approx 0.5, Turbine_end_fraction approx 0.7.",
+    "The nozzle is at the very rear exit.",
+    "Semantic concept recipe SHA256 f702b40aacd1ad354b6d5d8a02547d1cfe57f0bea784e6567637d5a092d50534. Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly.",
+    "Unmeasured internal proportions underwent 2 feasibility projections; see constraint-receipt.json for requested/used values.",
+    "This is a parameterized mechanical concept generator controlled by extracted facts. Hidden internals, proportions and blade profiles are procedural assumptions, not neural reconstruction or engineering verification."
+  ],
+  "dimensions": {
+    "core_radius": 270.0,
+    "front_radius": 600.0,
+    "length": 2400.0,
+    "rear_radius": 450.0,
+    "shaft_radius": 30.0,
+    "wall_thickness": 7.2
+  },
+  "model_kind": "turbofan",
+  "name": "Concept_Turbofan_Longitudinal_Section",
+  "stage_groups": [
+    {
+      "blade_count": 16,
+      "end_z": 240.0,
+      "kind": "fan",
+      "name": "fan",
+      "root_radius": 121.5,
+      "stage_count": 1,
+      "start_z": 240.0,
+      "tip_radius": 540.0,
+      "tip_radius_end": 540.0
+    },
+    {
+      "blade_count": 16,
+      "end_z": 840.0,
+      "kind": "compressor",
+      "name": "compressor",
+      "root_radius": 115.92,
+      "stage_count": 4,
+      "start_z": 480.0,
+      "tip_radius": 252.0,
+      "tip_radius_end": 221.76
+    },
+    {
+      "blade_count": 16,
+      "end_z": 1752.0,
+      "kind": "turbine",
+      "name": "turbine",
+      "root_radius": 131.4144,
+      "stage_count": 2,
+      "start_z": 1584.0,
+      "tip_radius": 252.72,
+      "tip_radius_end": 257.04
+    }
+  ],
+  "units": "mm"
+}
