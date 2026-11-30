@@ -29,6 +29,12 @@ def main():
     collect.add_argument("--model", default="make3d:9b-q4")
     collect.add_argument("--endpoint")
     collect.add_argument("--variants", type=int, default=2)
+    practice_parser = sub.add_parser("practice")
+    practice_parser.add_argument("prompt")
+    practice_parser.add_argument("--out", type=Path, required=True)
+    practice_parser.add_argument("--model", default="make3d:9b-q4")
+    practice_parser.add_argument("--endpoint")
+    practice_parser.add_argument("--rea-endpoint", default="http://127.0.0.1:8767")
     args = parser.parse_args()
     if args.command == "generate":
         scene, metrics = generate_scene(args.prompt, endpoint=args.endpoint, model=args.model, seed=args.seed)
@@ -43,6 +49,9 @@ def main():
     elif args.command == "collect":
         from .distill import collect
         collect(args.tasks, args.out, args.model, args.endpoint, args.variants)
+    elif args.command == "practice":
+        from .rea import practice
+        print(json.dumps(practice(args.prompt, args.out, args.model, args.endpoint, args.rea_endpoint)))
 
 
 if __name__ == "__main__":

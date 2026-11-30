@@ -61,6 +61,15 @@ npx -y rea-agents@6.10.1 environment-build G:\3DMake\runs\session.har G:\3DMake\
 
 REA 根据录制证据构建环境。其标准容器运行方式和依赖见 [REA 环境文档](https://rea.tools/guides/rl-environments/)。
 
+也可以直接启动 REA 原生服务，再让小模型通过 MCP 工具执行建模。以下服务命令保持运行，在另一终端执行 practice。
+
+~~~powershell
+npx -y rea-agents@6.10.1 environment-serve G:\3DMake\runs\rea-environment\envs\make3d-env\manifest.json --evidence G:\3DMake\runs\rea-environment\envs\make3d-env\evidence.json --host 127.0.0.1 --port 8767
+.\.venv\Scripts\make3d practice "Create one red unit box at the origin" --out G:\3DMake\runs\practice
+~~~
+
+practice 先请求模型生成场景和公开建模计划，再调用 REA 工具创建对象，核对状态读回并导出 GLB，结束时重置环境。运行记录保存完整的模型指标和工具调用结果。
+
 ## 强化学习和蒸馏
 
 make3d.env.SceneConstructionEnv 实现 Gymnasium 的 reset/step 接口。任务位于 data/tasks.jsonl，动作包括添加、删除、平移、缩放、着色和完成。奖励根据对象类型、位置、尺寸、颜色和任务完成情况计算，错误动作保留此前状态。
