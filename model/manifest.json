@@ -1,0 +1,13 @@
+{
+  "name": "3D Make Small Model",
+  "release_kind": "local-tool-integration",
+  "weights_updated_by_this_project": false,
+  "base_model": "xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic",
+  "quantization_repo": "mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-i1-GGUF",
+  "revision": "fff50f6bb44cefedd08217dbc285fb2c41213fff",
+  "filename": "DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.i1-Q4_K_M.gguf",
+  "bytes": 5629111584,
+  "sha256": "8cf793a36e62fb078ac05c2e1bdb2121ff94736dccbede7cf81b76346e868949",
+  "license": "apache-2.0",
+  "url": "https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-i1-GGUF/resolve/fff50f6bb44cefedd08217dbc285fb2c41213fff/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.i1-Q4_K_M.gguf"
+}

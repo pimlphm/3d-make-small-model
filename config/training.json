@@ -1,0 +1,30 @@
+{
+  "base_model": "xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic",
+  "revision": null,
+  "sft_dataset": "data/teacher.jsonl",
+  "grpo_dataset": "data/tasks.jsonl",
+  "output_dir": "checkpoints",
+  "seed": 42,
+  "load_in_4bit": true,
+  "lora": {
+    "r": 8,
+    "lora_alpha": 16,
+    "lora_dropout": 0.05
+  },
+  "sft": {
+    "max_length": 768,
+    "max_steps": 10,
+    "learning_rate": 0.0001,
+    "per_device_train_batch_size": 1,
+    "gradient_accumulation_steps": 8
+  },
+  "grpo": {
+    "max_completion_length": 512,
+    "max_steps": 10,
+    "learning_rate": 0.000005,
+    "per_device_train_batch_size": 1,
+    "gradient_accumulation_steps": 2,
+    "num_generations": 2,
+    "beta": 0.0
+  }
+}
