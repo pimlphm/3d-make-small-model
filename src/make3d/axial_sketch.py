@@ -271,7 +271,8 @@ def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, 
     decision, selection_metrics = classify_sketch(image_path, prompt, progress=progress,
                                                  endpoint=endpoint, model=model, seed=seed)
     if decision["workflow"] == "axial_assembly":
-        builder = build_axial_sketch
+        from .engine_pipeline import build_engine_sketch
+        builder = build_engine_sketch
     else:
         from .sketch import build_cad_sketch
         builder = build_cad_sketch

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "make3d-small-model"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local 9B model integration for validated 3D scenes, open task environments and distillation."
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -21,6 +21,18 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 make3d = ["static/*", "static/vendor/*"]
+
+[tool.setuptools.data-files]
+"share/make3d/skills" = ["skills/catalog.json"]
+"share/make3d/skills/references" = ["skills/references/*.md"]
+"share/make3d/skills/aero-image-routing" = ["skills/aero-image-routing/SKILL.md", "skills/aero-image-routing/manifest.json"]
+"share/make3d/skills/aero-component-identification" = ["skills/aero-component-identification/SKILL.md", "skills/aero-component-identification/manifest.json"]
+"share/make3d/skills/aero-assembly-topology" = ["skills/aero-assembly-topology/SKILL.md", "skills/aero-assembly-topology/manifest.json"]
+"share/make3d/skills/aero-meridional-layout" = ["skills/aero-meridional-layout/SKILL.md", "skills/aero-meridional-layout/manifest.json"]
+"share/make3d/skills/aero-blade-and-annulus" = ["skills/aero-blade-and-annulus/SKILL.md", "skills/aero-blade-and-annulus/manifest.json"]
+"share/make3d/skills/aero-casing-and-services" = ["skills/aero-casing-and-services/SKILL.md", "skills/aero-casing-and-services/manifest.json"]
+"share/make3d/skills/aero-occlusion-and-evidence" = ["skills/aero-occlusion-and-evidence/SKILL.md", "skills/aero-occlusion-and-evidence/manifest.json"]
+"share/make3d/skills/aero-structure-fidelity" = ["skills/aero-structure-fidelity/SKILL.md", "skills/aero-structure-fidelity/manifest.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

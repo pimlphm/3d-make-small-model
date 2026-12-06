@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 let selectedFile, previewUrl, activeJob, startTime, timer, polling, modelReady = false;
 let displayModel = () => {};
+let highlightModel = () => {};
 let conceptRecipe;
 
 async function jsonFetch(url, options) {
@@ -24,6 +25,57 @@ function busy(value) {
     startTime = Date.now(); clearInterval(timer);
     timer = setInterval(() => { $('progress-time').textContent = `已运行 ${Math.floor((Date.now() - startTime) / 1000)} 秒 · 任务正在本地执行`; }, 1000);
   } else { clearInterval(timer); $('progress-time').textContent = ''; }
+}
+const familyLabels={fan_rotor:'风扇转子',spinner:'进气锥 / 轮毂',compressor_rotor:'压气机转子',compressor_stator:'压气机静子',
+  combustor:'燃烧室',turbine_rotor:'涡轮转子',turbine_stator:'涡轮导向器',shaft:'轴系',bearing:'轴承 / 支承',
+  core_casing:'核心机匣',outer_casing:'外机匣',bypass_duct:'外涵流道',inlet_lip:'进气唇口',exhaust_nozzle:'排气喷管',
+  flange:'连接法兰',piping:'外部管路',strut:'框架支板',accessory:'附件',unknown:'待识别部件'};
+const skillLabels={'aero-image-routing':'图像投影','aero-component-identification':'部件识别','aero-assembly-topology':'装配拓扑',
+  'aero-meridional-layout':'轴向布局','aero-blade-and-annulus':'叶片与环道','aero-casing-and-services':'机匣与管路',
+  'aero-occlusion-and-evidence':'遮挡与证据','aero-structure-fidelity':'结构完整性'};
+function showStructure(result) {
+  const graph=result.structure_graph, gate=result.structure_gate, coverage=result.geometry_coverage;
+  $('structure-review').hidden=!graph;
+  if (!graph) return;
+  const missing=gate?.unverified_expected_families || [];
+  const observed=graph.components.filter(c=>c.status==='observed').length;
+  const inferred=graph.components.filter(c=>c.status==='inferred').length;
+  const unresolved=graph.components.length-observed-inferred;
+  $('structure-summary').textContent=`检查 ${graph.components.length} 类部件：${observed} 类可见建议、${inferred} 类推断、${unresolved} 类未知；${missing.length} 类关键结构仍待确认。当前为概念装配。`;
+  $('structure-scale').textContent=coverage?.scale_status==='nominal-unscaled' ? '相对比例 · 实际尺寸待定' : '尺寸仍需图纸核实';
+  $('active-skills').replaceChildren();
+  for (const id of result.skill_ids || []) {const tag=document.createElement('span');tag.textContent=skillLabels[id] || id;$('active-skills').append(tag);}
+  $('structure-reference').src=result.files.structure_input || '';
+  $('reference-evidence').hidden=!result.files.structure_input;
+  $('structure-parts').replaceChildren(); $('structure-boxes').replaceChildren();
+  for (const component of graph.components) {
+    const row=document.createElement('tr');row.tabIndex=0;row.title=component.evidence;
+    const represented=coverage?.component_coverage?.find(item=>item.component_id===component.id);
+    const range=component.count_range || [], unit={axial_rows:'排',circumferential_blades:'片 / 圈',instances:'个',unknown:''}[component.count_unit];
+    const count=range.length ? `${range[0]===range[1]?range[0]:range.join('–')} ${unit}` : '未确定';
+    const status={observed:'图中可见 · 待核对',inferred:'推断',unknown:'未知'}[component.status];
+    for (const value of [familyLabels[component.family] || component.family,status,count,represented?.geometry_groups.length?'概念表示':'待核对 / 未生成']) {
+      const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+    }
+    const focus=()=>{
+      $('structure-boxes').replaceChildren();
+      const b=component.bbox || [];
+      if (b.length===4) {
+        const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+        for (const [key,value] of Object.entries({x:b[0]*1000,y:b[1]*1000,width:(b[2]-b[0])*1000,height:(b[3]-b[1])*1000})) rect.setAttribute(key,value);
+        $('structure-boxes').append(rect);
+      }
+      highlightModel(represented?.geometry_groups || []);
+    };
+    const reset=()=>{$('structure-boxes').replaceChildren();highlightModel([]);};
+    row.onmouseenter=focus;row.onfocus=focus;row.onmouseleave=reset;row.onblur=reset;
+    $('structure-parts').append(row);
+  }
+  textList('structure-unknowns',[
+    ...(graph.unknowns || []),...missing.map(f=>'仍待确认：'+(familyLabels[f] || f)),
+    ...(coverage?.unrepresented_visible_components || []).map(id=>'尚未生成对应几何：'+id),
+    '单张图无法确定全部遮挡结构、真实叶型、壁厚、配合和公差；增加 skills 不会自动训练或更新模型权重。'
+  ]);
 }
 async function checkModel() {
   try {
@@ -63,6 +115,8 @@ async function showResult(result) {
         : '继承原图轮廓，按所设尺寸与级数重建；修改后的级位置在记录中说明。')
       : '轴向概念装配：保留图纸尺寸和级数，未测得的轮廓与内部采用概念规则。')
     : '通用草图试验结果：几何导出已通过，请核对尺寸、孔和装配关系。';
+  if (result.structure_graph) $('geometry-scope').textContent='发动机结构概念装配：请结合原图部件、推断标记和遗漏清单核对。';
+  showStructure(result);
   const assumptions = conceptRecipe ? [
     ...(result.recipe.assumptions || []),
     '未标注的内部比例、叶片型面、导叶和配合采用概念规则；完整规则可下载。',
@@ -77,14 +131,15 @@ async function showResult(result) {
   }
   $('downloads').replaceChildren();
   const labels = {step:'STEP',glb:'GLB',stl:'STL',model_json:'参数 JSON',bom:'部件清单',report:'验证报告',
-    semantic_recipe:'图纸参数',measured_profile:'轮廓测量',profile_overlay:'原图测量对照',axial_recipe:'展开配方',constraint_receipt:'补全与约束记录',receipt:'生成记录'};
+    semantic_recipe:'图纸参数',measured_profile:'轮廓测量',profile_overlay:'原图测量对照',axial_recipe:'展开配方',constraint_receipt:'补全与约束记录',receipt:'生成记录',
+    structure_graph:'部件结构图',structure_gate:'未确认结构',structure_inference:'结构识别记录',geometry_coverage:'几何覆盖记录'};
   for (const [key, label] of Object.entries(labels)) {
     if (!result.files[key]) continue;
     const a = document.createElement('a'); a.textContent = label; a.href = result.files[key];
     a.download = ''; $('downloads').append(a);
   }
   if (result.files.glb) {
-    try { await displayModel(result.files.glb); }
+    try { await displayModel(result.files.glb,result.structure_graph || {}); }
     catch (error) { $('view-error').textContent = '预览加载失败：' + error.message + '。可下载 STEP 或 GLB 文件继续查看。'; $('view-error').hidden = false; }
   }
 }
@@ -142,7 +197,7 @@ $('sketch-form').addEventListener('submit', async event => {
       const reader = new FileReader(); reader.onerror = reject;
       reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.readAsDataURL(selectedFile);
     });
-    await submit('/api/jobs', {image_base64, prompt:$('prompt').value});
+    await submit('/api/jobs', {image_base64, prompt:$('prompt').value, workflow:$('workflow').value});
   } catch (error) { status(error.message, 'failed'); }
 });
 $('rebuild').addEventListener('click', async () => {
@@ -185,7 +240,7 @@ async function initViewer() {
   const fill = new THREE.DirectionalLight(0xdce7ff,.6); fill.position.set(3,1,-2); scene.add(fill);
   const grid = new THREE.GridHelper(2,16,0xc0c7d0,0xd8dee5); scene.add(grid);
   grid.material.transparent = true; grid.material.opacity = .3;
-  let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0;
+  let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1;
   const clips = [new THREE.Plane(new THREE.Vector3(0,-1,0),0), new THREE.Plane(new THREE.Vector3(0,0,-1),0)];
   const applyCutaway = () => {
     for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
@@ -208,8 +263,8 @@ async function initViewer() {
     camera = ['side','front'].includes(view) ? orthographic : perspective;
     controls.object = camera;
     const direction = (view === 'side' ? new THREE.Vector3(0,0,1)
-      : view === 'front' ? new THREE.Vector3(-1,0,0)
-      : new THREE.Vector3(-1.35,.55,1.65)).normalize();
+      : view === 'front' ? new THREE.Vector3(inletDirection,0,0)
+      : new THREE.Vector3(inletDirection*1.35,.55,1.65)).normalize();
     const right = new THREE.Vector3().crossVectors(direction,camera.up).normalize();
     const up = new THREE.Vector3().crossVectors(right,direction).normalize();
     const tanY = Math.tan(THREE.MathUtils.degToRad(perspective.fov/2)), tanX = tanY*aspect;
@@ -239,14 +294,15 @@ async function initViewer() {
     const amount = Number($('explode').value) / 100;
     for (const entry of meshEntries) entry.mesh.position.copy(entry.position).addScaledVector(entry.direction, amount * size * .7);
   };
-  displayModel = async url => {
+  displayModel = async (url,reference={}) => {
     const version = ++modelVersion; $('view-error').hidden = true;
     const gltf = await new GLTFLoader().loadAsync(url);
     if (version !== modelVersion) return;
     if (root) { scene.remove(root); root.traverse(obj => { if (obj.isMesh) { obj.geometry.dispose(); for (const m of [].concat(obj.material)) m.dispose(); } }); }
     root = gltf.scene;
     // CAD coordinates have a longitudinal Z axis; show this axis horizontally in the workspace.
-    root.rotation.y = Math.PI / 2;
+    inletDirection=reference.intake_side==='right'?1:-1;
+    root.rotation.y = inletDirection===1?-Math.PI/2:Math.PI/2;
     scene.add(root); root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root); center = box.getCenter(new THREE.Vector3());
     size = box.getSize(new THREE.Vector3()).length(); if (!(size > 0)) throw new Error('模型没有可预览的几何实体。');
@@ -271,7 +327,10 @@ async function initViewer() {
         obj.geometry = mergeVertices(smooth,1e-6); obj.geometry.computeVertexNormals();
         smooth.dispose(); oldGeometry.dispose();
       }
-      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell});
+      // Preserve single-material meshes: an array with no geometry groups
+      // makes three.js render no triangles for ordinary GLB primitives.
+      obj.material=Array.isArray(obj.material) ? obj.material.map(material=>material.clone()) : obj.material.clone();
+      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,fullName:hierarchyName});
       for (const material of [].concat(obj.material)) {
         material.side = THREE.DoubleSide; material.envMapIntensity = .9;
         // GLTFLoader marks exports without NORMAL as flat; use the normals computed above.
@@ -286,9 +345,14 @@ async function initViewer() {
   new ResizeObserver(resize).observe(host); resize();
   camera.position.set(2,1.5,2);
   renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene,camera); });
+  highlightModel = names => {
+    for (const entry of meshEntries) for (const material of [].concat(entry.mesh.material)) {
+      if (material.emissive) {material.emissive.setHex(names.some(name=>entry.fullName.includes(name))?0x195e76:0x000000);material.emissiveIntensity=.5;}
+    }
+  };
   // Explicit redraw also permits a reliable local preview capture in a background tab.
   window.make3dPreview = {capturePng: () => {
-    controls.update(); renderer.render(scene,camera); return renderer.domElement.toDataURL('image/png');
+    resize(); controls.update(); renderer.render(scene,camera); return renderer.domElement.toDataURL('image/png');
   }};
 }
 

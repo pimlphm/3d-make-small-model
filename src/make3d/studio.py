@@ -39,6 +39,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 "procedural_tool": receipt.get("procedural_tool"), "parent_job": receipt.get("parent_job"),
                 "measured_profile": receipt.get("measured_profile"),
                 "profile_measurement": receipt.get("profile_measurement"),
+                "structure_graph": receipt.get("structure_graph"), "structure_gate": receipt.get("structure_gate"),
+                "geometry_coverage": receipt.get("geometry_coverage"), "skill_ids": receipt.get("skill_ids",[]),
                 "concept_only": True, "weights_updated": False}
 
     # Reload completed runs from this output root so reopening the Studio is inexpensive.
@@ -129,6 +131,9 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 with lock:
                     self.respond(200, {"jobs": [{key: value for key, value in job.items() if key != "result"}
                                                 for job in sorted(jobs.values(), key=lambda item: item["created"], reverse=True)]})
+            elif path == "/api/skills":
+                from .skillpack import list_engine_skills
+                self.respond(200,{"skills":list_engine_skills(),"weights_updated":False})
             elif path.startswith("/api/jobs/"):
                 identifier = path.removeprefix("/api/jobs/")
                 with lock:
@@ -185,8 +190,11 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     image_path = job_dir / "uploaded-sketch"
                     image_path.write_bytes(data)
                     prepare_image(image_path)
+                    workflow=body.get('workflow','auto')
+                    if workflow not in {'auto','engine','axial','cad'}:
+                        raise ValueError('Unsupported sketch workflow')
                     function = lambda progress: build_sketch(image_path, prompt, job_dir,
-                                                              progress=progress, endpoint=endpoint, model=model)
+                                                              progress=progress, endpoint=endpoint, model=model,workflow=workflow)
                 elif path == "/api/rebuild-concept":
                     from .concept import (compile_concept_recipe, expand_concept_recipe,
                                           export_concept_recipe, validate_concept_recipe)

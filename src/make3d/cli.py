@@ -39,7 +39,14 @@ def main():
     sketch.add_argument("--model", default="make3d:9b-vision")
     sketch.add_argument("--endpoint")
     sketch.add_argument("--seed", type=int, default=0)
-    sketch.add_argument("--workflow", choices=["auto", "cad", "axial"], default="auto")
+    sketch.add_argument("--workflow", choices=["auto", "engine", "cad", "axial"], default="auto")
+    sub.add_parser("skills",help="List the actual local engine skill pack")
+    recognize=sub.add_parser("engine-recognize",help="Recognize an engine component/evidence graph using local vision skills")
+    recognize.add_argument("image",type=Path)
+    recognize.add_argument("prompt",nargs="?",default="Identify visible engine structure; distinguish unknown and inferred parts.")
+    recognize.add_argument("--out",type=Path,required=True)
+    recognize.add_argument("--model",default="make3d:9b-vision")
+    recognize.add_argument("--endpoint")
     studio = sub.add_parser("studio", help="Open the local sketch upload and CAD preview server")
     studio.add_argument("--out", type=Path, required=True)
     studio.add_argument("--port", type=int, default=8768)
@@ -55,7 +62,15 @@ def main():
     concept.add_argument("recipe", type=Path)
     concept.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    if args.command == "generate":
+    if args.command == "skills":
+        from .skillpack import list_engine_skills
+        print(json.dumps(list_engine_skills(),ensure_ascii=False))
+    elif args.command == "engine-recognize":
+        from .engine_structure import analyze_engine_structure,save_structure_analysis
+        result=analyze_engine_structure(args.image,args.prompt,model=args.model,endpoint=args.endpoint,progress=lambda msg:print(msg,flush=True))
+        saved=save_structure_analysis(result,args.out,image_path=args.image)
+        print(json.dumps(saved,ensure_ascii=False))
+    elif args.command == "generate":
         from .ollama import generate_scene
         from .scene import export_scene
         scene, metrics = generate_scene(args.prompt, endpoint=args.endpoint, model=args.model, seed=args.seed)

@@ -21,6 +21,7 @@ NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
 MAX_PARTS = 96
 MAX_SOLIDS = 1200
 MAX_DIMENSION = 20000.0
+ARRAY_OPERATIONS = ("blade_row", "airfoil_blade_row", "cylinder_row")
 
 
 def _number_schema(low: float, high: float) -> dict:
@@ -41,8 +42,14 @@ _POSITIVE = _number_schema(0.01, MAX_DIMENSION)
 _PROFILE = {"type": "array", "minItems": 3, "maxItems": 128,
             "items": _vector_schema(2, -MAX_DIMENSION, MAX_DIMENSION)}
 PARAMETER_SCHEMAS = {
+    "pipe": _params({"path": {"type": "array", "minItems": 2, "maxItems": 24,
+                               "items": _vector_schema(3, -MAX_DIMENSION, MAX_DIMENSION)},
+                     "radius": _POSITIVE}),
     "box": _params({"size": _vector_schema(3, 0.01, MAX_DIMENSION)}),
     "cylinder": _params({"radius": _POSITIVE, "height": _POSITIVE}),
+    "cylinder_row": _params({"radius": _POSITIVE, "height": _POSITIVE,
+                             "orbit_radius": _POSITIVE,
+                             "count": {"type": "integer", "minimum": 2, "maximum": 120}}),
     "cone": _params({"radius_bottom": _number_schema(0, MAX_DIMENSION),
                      "radius_top": _number_schema(0, MAX_DIMENSION), "height": _POSITIVE}),
     "tube": _params({"outer_radius": _POSITIVE, "inner_radius": _POSITIVE,
@@ -182,13 +189,19 @@ def validate_cad(spec: Any) -> dict:
             raise ValueError(f"Incorrect parameters for {operation}")
         p = {}
         for key, value in parameters.items():
-            if key == "size":
+            if key == "path":
+                if not isinstance(value, list) or not 2 <= len(value) <= 24:
+                    raise ValueError("Pipe path must contain 2..24 three-dimensional points")
+                p[key] = [_vector(v, 3, -MAX_DIMENSION, MAX_DIMENSION, "pipe path") for v in value]
+                if any(math.dist(a, b) <= .01 for index, a in enumerate(p[key]) for b in p[key][index + 1:]):
+                    raise ValueError("Pipe path must contain distinct stations separated by more than 0.01 mm")
+            elif key == "size":
                 p[key] = _vector(value, 3, 0.01, MAX_DIMENSION, key)
             elif key in ("profile", "polygon"):
                 p[key] = _polygon(value, key, radial=key == "profile")
             elif key == "count":
                 if isinstance(value, bool) or not isinstance(value, int) or not 2 <= value <= 120:
-                    raise ValueError("blade count must be an integer in [2, 120]")
+                    raise ValueError("array count must be an integer in [2, 120]")
                 p[key] = value
             else:
                 field_schema = PARAMETER_SCHEMAS[operation]["properties"][key]
@@ -197,6 +210,10 @@ def validate_cad(spec: Any) -> dict:
             raise ValueError("tube inner_radius must be smaller than outer_radius")
         if operation == "cone" and max(p["radius_bottom"], p["radius_top"]) <= 0:
             raise ValueError("A cone must have at least one positive radius")
+        if operation == "pipe" and p["radius"] * 2 >= min(math.dist(a, b) for a, b in zip(p["path"], p["path"][1:])):
+            raise ValueError("Pipe diameter must be smaller than every path segment")
+        if operation == "cylinder_row" and p["orbit_radius"] <= p["radius"]:
+            raise ValueError("Cylinder-row orbit_radius must exceed cylinder radius")
         if operation in ("blade_row", "airfoil_blade_row"):
             if p["root_radius"] >= p["tip_radius"]:
                 raise ValueError("blade tip_radius must exceed root_radius")
@@ -204,14 +221,14 @@ def validate_cad(spec: Any) -> dict:
                 raise ValueError("blade thickness must be no more than half its chord")
             if operation == "airfoil_blade_row" and max(p["root_chord"], p["tip_chord"]) > (p["tip_radius"] - p["root_radius"]) * 5:
                 raise ValueError("airfoil chord exceeds five times the radial span")
-        count = p["count"] if operation in ("blade_row", "airfoil_blade_row") else 1
+        count = p["count"] if operation in ARRAY_OPERATIONS else 1
         budget += count
         if budget > MAX_SOLIDS:
             raise ValueError(f"Expanded solid budget exceeds {MAX_SOLIDS}")
         for index in range(count):
-            expanded_name = f"{part_name}_{index:03d}" if operation in ("blade_row", "airfoil_blade_row") else part_name
+            expanded_name = f"{part_name}_{index:03d}" if operation in ARRAY_OPERATIONS else part_name
             if expanded_name in expanded_names:
-                raise ValueError("Expanded blade names collide with other part names")
+                raise ValueError("Expanded array names collide with other part names")
             expanded_names.add(expanded_name)
         cuts = raw.get("cuts", [])
         if not isinstance(cuts, list) or len(cuts) > 16:
@@ -312,8 +329,17 @@ def build_cad(spec: dict) -> list[BuiltPart]:
         p, op = part["parameters"], part["operation"]
         if op == "box":
             shape = cq.Workplane("XY").box(*p["size"]).val()
+        elif op == "pipe":
+            points = [cq.Vector(*v) for v in p["path"]]
+            edge = cq.Edge.makeSpline(points) if len(points) > 2 else cq.Edge.makeLine(*points)
+            wire = cq.Wire.assembleEdges([edge])
+            plane = cq.Plane(origin=points[0], normal=edge.tangentAt(0))
+            shape = cq.Workplane(plane).circle(p["radius"]).sweep(
+                cq.Workplane().newObject([wire]), isFrenet=True, makeSolid=True).val()
         elif op == "cylinder":
             shape = cq.Solid.makeCylinder(p["radius"], p["height"])
+        elif op == "cylinder_row":
+            shape = cq.Solid.makeCylinder(p["radius"], p["height"]).translate((p["orbit_radius"], 0, 0))
         elif op == "cone":
             if abs(p["radius_bottom"] - p["radius_top"]) < 1e-9:
                 shape = cq.Solid.makeCylinder(p["radius_bottom"], p["height"])
@@ -341,7 +367,7 @@ def build_cad(spec: dict) -> list[BuiltPart]:
                 raise ValueError(f"{part['name']} cutter did not remove any material")
         if not shape.isValid() or len(shape.Solids()) != 1 or shape.Volume() <= 1e-8:
             raise ValueError(f"{part['name']} did not produce one valid positive-volume solid")
-        count = p["count"] if op in ("blade_row", "airfoil_blade_row") else 1
+        count = p["count"] if op in ARRAY_OPERATIONS else 1
         for index in range(count):
             instance = shape.rotate((0, 0, 0), (0, 0, 1), index * 360 / count) if count > 1 else shape
             for angle, axis in zip(part["rotation"], [(1, 0, 0), (0, 1, 0), (0, 0, 1)]):

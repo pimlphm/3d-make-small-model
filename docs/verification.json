@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-30",
+  "date": "2026-12-07",
   "reference_environment_tasks": 8,
   "reference_action_solvability_verified": true,
   "model": "make3d:9b-q4",
@@ -19,7 +19,7 @@
   "rea_delete_readback_404_verified": true,
   "rea_reset_verified": true,
   "installed_sft_grpo_api_verification": true,
-  "tests_passed": 117,
+  "tests_passed": 222,
   "subtests_passed": 11,
   "tests_skipped": 0,
   "torch": "2.14.1+cu130",
@@ -119,5 +119,53 @@
       "scope": "normalized exterior side projection only",
       "report": "../examples/generated-engine/silhouette-after.json"
     }
+  },
+  "engine_skills": {
+    "version": "0.3.0",
+    "skill_count": 8,
+    "actual_skill_context_loaded": true,
+    "same_language_and_projector_weights": true,
+    "weights_updated": false,
+    "real_private_reference_image_test": true,
+    "image_kind": "rendered_cutaway",
+    "actual_decoded_dimensions_px": [
+      598,
+      513
+    ],
+    "first_attempt_with_final_protocol": true,
+    "protocol": "family-checklist-v1",
+    "recognition_seconds": 160.938,
+    "end_to_end_seconds": 301.62,
+    "family_slots": 14,
+    "model_observed_proposals": 7,
+    "model_inferred_proposals": 7,
+    "model_localization_review_required": true,
+    "all_counts_unresolved": true,
+    "real_world_dimensions_unresolved": true,
+    "inferred_domain_prior_relations": 11,
+    "cad_feature_groups": 66,
+    "cad_solids": 759,
+    "step_roundtrip_verified": true,
+    "glb_roundtrip_verified": true,
+    "all_preview_meshes_watertight": true,
+    "curved_pipe_groups": 4,
+    "fastener_rows": 5,
+    "complete_reconstruction_verified": false,
+    "engineering_verified": false,
+    "private_reference_and_raw_outputs_published": false,
+    "test_results": {
+      "main_tests": 222,
+      "subtests": 11,
+      "junit_checks": 233,
+      "seconds": 248.71,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "limitations": [
+      "The proposed spinner box overlaps the aft centerbody instead of verifying the front spinner.",
+      "The fan and bypass proposals share an image region; separate precise localization was not verified.",
+      "Stage counts, hidden spools, real scale and assembly interfaces remain unknown or procedural."
+    ]
   }
 }

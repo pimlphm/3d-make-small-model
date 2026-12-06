@@ -151,7 +151,7 @@ def test_default_auto_dispatches_only_by_real_vision_decision(tmp_path, choice):
     receipt_path = output / "sketch-receipt.json"
     result = {"status": "complete", "receipt": str(receipt_path), "spec": {"name": "Test"}}
     with patch("make3d.axial_sketch.classify_sketch", return_value=(decision(choice), {"source": "real-image-selector"})), \
-            patch("make3d.axial_sketch.build_axial_sketch", return_value=result) as axial, \
+            patch("make3d.engine_pipeline.build_engine_sketch", return_value=result) as axial, \
             patch("make3d.sketch.build_cad_sketch", return_value=result) as generic:
         saved = build_sketch(path, "Identical prompt for different images", output)
     assert axial.called == (choice == "axial_assembly")

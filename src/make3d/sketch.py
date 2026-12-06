@@ -261,9 +261,12 @@ def build_sketch(image_path, prompt, out, *, progress=None, workflow="auto", **k
     if workflow == "axial":
         from .axial_sketch import build_axial_sketch
         return build_axial_sketch(image_path, prompt, out, progress=progress, **kwargs)
+    if workflow == "engine":
+        from .engine_pipeline import build_engine_sketch
+        return build_engine_sketch(image_path,prompt,out,progress=progress,**kwargs)
     if workflow == "cad":
         return build_cad_sketch(image_path, prompt, out, progress=progress, **kwargs)
-    raise ValueError("Sketch workflow must be auto, cad or axial.")
+    raise ValueError("Sketch workflow must be auto, engine, cad or axial.")
 
 
 def build_cad_sketch(image_path, prompt, out, *, progress=None, **kwargs):

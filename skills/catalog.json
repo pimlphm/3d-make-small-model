@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "version": "1.0.0",
+  "image_kinds": ["orthographic_section", "rendered_cutaway", "exterior_photo", "unknown"],
+  "skill_ids": [
+    "aero-image-routing",
+    "aero-component-identification",
+    "aero-assembly-topology",
+    "aero-meridional-layout",
+    "aero-blade-and-annulus",
+    "aero-casing-and-services",
+    "aero-occlusion-and-evidence",
+    "aero-structure-fidelity"
+  ],
+  "limitations": [
+    "A single image cannot establish every hidden component, exact dimension, spool count or occluded stage count.",
+    "Skills guide the existing local model and CAD tools; loading them does not train or update model weights.",
+    "Visible-structure coverage does not certify complete reconstruction, aerodynamic function or manufacturing suitability."
+  ],
+  "reference": "references/engine-evidence.md"
+}

@@ -15,6 +15,7 @@
     <form id="sketch-form">
       <label class="upload" id="dropzone" for="image"><input id="image" type="file" accept="image/png,image/jpeg" required><img id="sketch-preview" alt="草图预览" hidden><div id="upload-label"><span class="upload-icon">＋</span><strong>拖入或选择一张草图</strong><small>PNG / JPG，最大 10 MB</small></div></label>
       <label class="field-label" for="prompt">建模要求 <span>可选</span></label>
+      <label class="field-label" for="workflow">建模流程</label><select id="workflow"><option value="auto">自动识别 · 发动机 Skills 增强</option><option value="engine">航空发动机 · 结构识别与核对</option><option value="axial">轴向机械 · 标注线稿</option><option value="cad">通用 CAD · 试验功能</option></select>
       <textarea id="prompt" rows="4" maxlength="8000" placeholder="例如：生成发动机剖面装配，保留草图中的风扇、压气机、燃烧室、涡轮与双轴。未标注尺寸按概念比例推断。"></textarea>
       <button id="generate" class="primary" type="submit">生成三维模型 <span>↗</span></button>
     </form>
@@ -29,6 +30,12 @@
     <div id="result" hidden>
       <div class="result-toolbar"><span class="complete"><i></i>已生成参数化装配</span><div id="downloads"></div></div>
       <p id="geometry-scope" class="model-status"></p>
+      <section id="structure-review" class="structure-review" hidden>
+        <div class="structure-heading"><div><h3>发动机结构核对</h3><p id="structure-summary"></p></div><span id="structure-scale" class="badge"></span></div>
+        <div id="active-skills" class="skill-tags"></div>
+        <div class="evidence-grid"><div><div id="reference-evidence"><img id="structure-reference" alt="本次输入参考图"><svg id="structure-boxes" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg></div><p class="evidence-note">指向右侧部件可对照图像区域与三维部件。区域框是模型建议，尚需人工核对。</p></div><div class="structure-table-wrap"><table><thead><tr><th>部件</th><th>图像证据</th><th>数量范围</th><th>几何覆盖</th></tr></thead><tbody id="structure-parts"></tbody></table></div></div>
+        <details><summary>仍未确认的结构与尺寸</summary><ul id="structure-unknowns"></ul></details>
+      </section>
       <section id="concept-controls" class="concept-controls" hidden>
         <div><h3>整体参数</h3><p>修改尺寸与级数后，按当前内部比例重新生成概念装配。</p></div>
         <form id="concept-form">

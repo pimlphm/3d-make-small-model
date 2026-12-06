@@ -36,6 +36,39 @@ def image_payload():
     return {"image_base64": base64.b64encode(stream.getvalue()).decode(), "prompt": "Read the drawing"}
 
 
+def test_actual_skill_catalog_is_available_without_model_inference(studio):
+    code,_,body=request(studio,'/api/skills')
+    data=json.loads(body)
+    assert code==200 and len(data['skills'])==8
+    assert len({s['id'] for s in data['skills']})==8
+    assert data['weights_updated'] is False
+
+
+def test_engine_upload_routes_and_preserves_structure_evidence(studio,monkeypatch):
+    seen={}
+    def build(image,prompt,output,**kwargs):
+        seen.update(kwargs)
+        evidence=output/'graph.json';evidence.write_text('{"evidence":"fixture"}')
+        return {'spec':{'name':'Engine','parts':[]},'files':{'structure_graph':str(evidence)},
+                'structure_graph':{'image_kind':'rendered_cutaway'},
+                'structure_gate':{'complete_reconstruction_verified':False},
+                'geometry_coverage':{'scale_status':'nominal-unscaled'},'skill_ids':['aero-image-routing']}
+    monkeypatch.setattr('make3d.studio.build_sketch',build)
+    payload={**image_payload(),'workflow':'engine'}
+    code,_,body=request(studio,'/api/jobs',payload)
+    assert code==202
+    identifier=json.loads(body)['id']
+    for _ in range(100):
+        job=json.loads(request(studio,'/api/jobs/'+identifier)[2])
+        if job['status'] in {'complete','failed'}:break
+        time.sleep(.01)
+    assert job['status']=='complete' and seen['workflow']=='engine'
+    assert job['result']['structure_graph']['image_kind']=='rendered_cutaway'
+    assert job['result']['geometry_coverage']['scale_status']=='nominal-unscaled'
+    assert request(studio,job['result']['files']['structure_graph'])[0]==200
+    assert request(studio,'/api/jobs',{**payload,'workflow':'unsupported'})[0]==400
+
+
 def test_local_static_ui_and_all_module_imports_are_available(studio):
     code, _, body = request(studio, "/")
     assert code == 200 and "草图建模工作室" in body.decode()
