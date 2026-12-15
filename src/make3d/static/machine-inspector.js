@@ -225,7 +225,15 @@ export function mountMachineInspector(host, { onHighlight = () => {} } = {}) {
         showFacts();
         mark([part.name]);
       });
-      name.append(button);
+      const sheet = element('button', '单件图');
+      sheet.type = 'button';
+      sheet.className = 'part-sheet';
+      sheet.title = '打开 '+part.name+' 的单件图与检验表';
+      sheet.onclick = () => {
+        button.click();
+        document.getElementById('drawing-panel')?.onpartdrawing?.(part.name);
+      };
+      name.append(button,sheet);
       row.append(name, element('td', fmt(part.volume_mm3 / 1000)));
       return row;
     }));

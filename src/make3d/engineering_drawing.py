@@ -8,7 +8,7 @@ from threading import RLock
 from .drawing_sheet import Sheet, label, scale_description, default_notes, _clean, _factor, num
 
 _lock = RLock()
-REV = "drawing-2"
+REV = "drawing-5-instance"
 
 
 def _options(options, receipt, group):
@@ -26,10 +26,11 @@ def _options(options, receipt, group):
             "notes":[valid(v,66) for v in fields["notes"]]}
 
 
-def _titleblock(s, options, receipt, code, section, group, qty):
+def _titleblock(s, options, receipt, code, section, group, qty, node):
+    title=options["title"]+("  ·  "+node if node else "")
     s.box(9,9,411,288)
     s.line(9,271,411,271,"FRAME")
-    s.text(15,279.5,options["title"],6.1,fit=192)
+    s.text(15,279.5,title,6.1,fit=192)
     s.text(219,279.5,"轴向断面" if section else "正投影视图",4.2)
     s.text(260,279.5,"零件图" if group else "总图",4.2)
     s.text(316,279.5,"设计草图    /    未审定，禁止直接投产",4.1,"VERIFY",fit=89)
@@ -49,7 +50,7 @@ def _titleblock(s, options, receipt, code, section, group, qty):
             if x!=245:s.line(x,y-6,x,y+6)
             s.text(x+w/2,y,val,3.55,center=True,fit=w-5)
             x+=w
-    s.text(328,53.5,options["title"],5,center=True,fit=156)
+    s.text(328,53.5,title,5,center=True,fit=156)
     row(39,[(24,"图号"),(66,code),(25,"数量"),(51,str(qty))])
     row(27,[(24,"材料"),(66,options["material"]),(25,"投影"),(51,"第一角法")])
     scale = "1 ∶ "+num(s.f) if s.f>=1 else num(1/s.f)+" ∶ 1"
@@ -57,6 +58,7 @@ def _titleblock(s, options, receipt, code, section, group, qty):
 
 
 def _table(s,heading,headers,rows):
+    s.table_features = []
     x0=259
     x1=402
     y=150
@@ -69,9 +71,41 @@ def _table(s,heading,headers,rows):
         s.line(x,y-dy*(count+1),x,y)
     for j,row in enumerate([headers]+rows):
         if j:s.line(x0,y,x1,y)
-        for a,b,t in zip(edges,edges[1:],row):
+        for col,(a,b,t) in enumerate(zip(edges,edges[1:],row)):
             s.text((a+b)/2,y-dy*.5,t,min(3.6,dy*.57),center=True,fit=b-a-4)
+            # A blade section or hex dimension can exist only in the parameter
+            # table. Address the cell itself. Do not duplicate projection extents,
+            # nor treat an assembly array count as a single-part dimension.
+            if not j or col == 0:
+                continue
+            if headers[0] in {"截面","站位"}:
+                name = (row[0] if headers[0]=="截面" else "站位 "+row[0]+" ")+headers[col].split()[0]
+                unit = "°" if "°" in headers[col] else "mm"
+            elif headers[0]=="项目" and col==2:
+                name = row[0]
+                if name in {"轴向长度","横向包络","纵向包络","Z 向包络","阵列数","均布孔数",
+                            "齿数","叶片数","轴向厚度（估）"}:
+                    continue
+                unit = "°" if row[1]=="°" else "mm"
+                if any(name==anchor["label"] and num(value)==t
+                       for value,anchor in zip(s.measurements,s.anchors)):
+                    continue
+            else:
+                continue
+            try:
+                value = float(t)
+            except ValueError:
+                continue
+            s.table_features.append(dict(label=name, nominal=value, unit=unit,
+                                         ax=(a+b)/2, ay=297-y+dy*.5, spacing=dy))
         y-=dy
+
+
+def _tilted(part):
+    # A rotation about assembly Z preserves the local axis. A swept pipe
+    # has no single local axis, even when its placement is the identity.
+    return bool(part and (part["operation"]=="pipe" or
+                any(angle%180 for angle in part.get("rotation",[])[:2])))
 
 
 def _schedule(s,receipt,group,groups,spans,stations,part):
@@ -113,8 +147,22 @@ def _schedule(s,receipt,group,groups,spans,stations,part):
             rows.append((desc,num(p[k+"_chord"]) if k+"_chord" in p else "—",
                          num(p["stagger_"+k+"_deg"]) if "stagger_"+k+"_deg" in p else "—"))
         _table(s,"叶型参数    /    以三维曲面为准",("截面","弦长","安装角 (°)"),rows)
+    elif part and part["operation"] in {"bolt_row","nut_row"} and "radius" in p:
+        # The CAD primitive uses r for the nominal shank or through bore,
+        # not the circumscribed hexagon. Its six vertices lie on Ø3.7r.
+        bolt=part["operation"]=="bolt_row"
+        r=p["radius"]
+        rows=[("杆部直径" if bolt else "名义孔径","d",num(2*r)),
+              ("六角对边","s",num(1.85*r*3**.5)),
+              ("头部高度" if bolt else "螺母厚度","k" if bolt else "m",num((1.28 if bolt else 1.55)*r))]
+        if bolt:
+            rows.extend([("夹持长度","g",num(p["grip"])),("杆部长度","l",num(p["grip"]+2*r))])
+        _table(s,"紧固件尺寸    /    螺纹待核",("项目","代号","数值"),rows)
     elif group or len(groups)==1:
-        rows=[("轴向长度","L",num(spans[2])),("横向包络","X",num(spans[0])),("纵向包络","Y",num(spans[1]))]
+        rows=[("Z 向包络" if _tilted(part) else "轴向长度","Z" if _tilted(part) else "L",num(spans[2])),
+              ("横向包络","X",num(spans[0])),("纵向包络","Y",num(spans[1]))]
+        if _tilted(part) and "height" in p:
+            rows.append(("局部轴向长度","L",num(p["height"])))
         for k,desc,symbol,mul in [("radius","外径","D",2),("outer_radius","外径","D",2),
                        ("inner_radius","内径","d",2),("bore_radius","内孔","d",2),
                        ("tip_radius","叶尖半径","R",1),("root_radius","叶根半径","r",1),
@@ -130,14 +178,15 @@ def _schedule(s,receipt,group,groups,spans,stations,part):
         _table(s,"装配明细    /    共 "+str(sum(map(len,groups.values())))+" 件",("名称","件数","总体积 (cm³)"),rows)
 
 
-def make_sheet(receipt, views, groups, group, options, code, folder):
+def make_sheet(receipt, views, groups, group, options, code, folder, *, node=None):
     lower,upper=views["bounds_mm"]
     spans=[hi-lo for hi,lo in zip(upper,lower)]
     dx,dy,dz=spans
     f=_factor(max(dz/198,dy/66,dx/66,1e-6))
     s=Sheet(f)
     section=bool(views.get("section"))
-    _titleblock(s, options, receipt, code, section, group, len(groups[group]) if group else 1)
+    qty=len(groups[group]) if group and node is None else 1
+    _titleblock(s, options, receipt, code, section, group, qty, node)
     front=views["section"] if section else views["front"]
     top=views["top"]
     end=views["end"]
@@ -163,12 +212,15 @@ def make_sheet(receipt, views, groups, group, options, code, folder):
     a,b,c,d=front["bounds"]
     left,low=front_xy(a,b)
     right,high=front_xy(c,d)
-    s.dim((left,high),(right,high),high+9)
-    is_round=bool(stations or (part and part["operation"] in {"tube","cylinder","aero_disk"}))
-    s.dim((left,low),(left,high),left-11,vertical=True,diameter=is_round and not section)
+    tilted=_tilted(part)
+    is_round=bool(stations or (part and part["operation"] in {"tube","cylinder","cylinder_row","aero_disk"}
+                               and not tilted)) and not section
+    s.dim((left,high),(right,high),high+9,label="Z 向包络" if tilted else "轴向总长")
+    s.dim((left,low),(left,high),left-11,vertical=True,diameter=is_round,
+          label="外径" if is_round else "Y 向包络")
     a,b,c,d=top["bounds"]
     x,y=top_xy(a,b)
-    s.dim((x,y),top_xy(a,d),x-11,vertical=True)
+    s.dim((x,y),top_xy(a,d),x-11,vertical=True,label="X 向包络")
     profile=machine.get("radial_profile")
     if profile and group!="impeller_blades" and profile.get("bolt_holes_px"):
         dims=machine["dimensions_mm"]
@@ -180,7 +232,7 @@ def make_sheet(receipt, views, groups, group, options, code, folder):
             h=rh*k/f+1.8
             s.line(x-h,y,x+h,y,"CENTER")
             s.line(x,y-h,x,y+h,"CENTER")
-        s.dim(end_xy(-r,0),end_xy(r,0),224+dy/(2*f)+8,diameter=True)
+        s.dim(end_xy(-r,0),end_xy(r,0),224+dy/(2*f)+8,diameter=True,label="孔分布圆直径")
     if part and part["operation"] in {"airfoil_blade_row","profiled_blade_row"} and (right-left)<84:
         # Spanwise design sections used for the loft, in the local blade frame.
         from .blade_geometry import _section_coordinates
@@ -207,7 +259,11 @@ def make_sheet(receipt, views, groups, group, options, code, folder):
         dims=machine["dimensions_mm"]
         circles=[dims[k]/2 for k in ("bore_diameter","hub_diameter" if group=="main_shaft" else "outer_diameter") if dims.get(k)]
     for i,r in enumerate(circles[:1]+([circles[-1]] if len(circles)>1 else [])):
-        s.dim(end_xy(0,-r),end_xy(0,r),329+dx/(2*f)+10+i*12,vertical=True,diameter=True)
+        diameter_label="端视圆直径"
+        if part and part["operation"]=="tube" and not tilted:
+            diameter_label="内径" if abs(r-part["parameters"]["inner_radius"])<1e-5 else "外径"
+        s.dim(end_xy(0,-r),end_xy(0,r),329+dx/(2*f)+10+i*12,vertical=True,diameter=True,
+              label=diameter_label)
     if stations:
         last=-100
         for r in stations:
@@ -215,45 +271,63 @@ def make_sheet(receipt, views, groups, group, options, code, folder):
             x1,y1=front_xy(u,-r["diameter_mm"]/2)
             x2,_=front_xy(v,0)
             if x2-x1>=11 and x1>=last:
-                s.dim((x1,y1),(x2,y1),low-9)
+                s.dim((x1,y1),(x2,y1),low-9,label=f"第{r['index']}轴段长度")
                 last=x2-.1
     s.text(131,175,"轴向断面    X = "+num(front.get("plane_x_mm",0))+" mm" if section else "主视图",
            3.7,"TABLE",center=True)
     s.text(131,72,"俯视图",3.7,"TABLE",center=True)
     s.text(329,175,"左视图",3.7,"TABLE",center=True)
     _schedule(s,receipt,group,groups,spans,stations,part)
-    return s.save(folder)
+    return {**s.save(folder), "qty":qty, "table_features": s.table_features if node else []}
 
 
-def drawing(receipt, folder, *, group=None, section=False, options=None):
+def drawing(receipt, folder, *, group=None, section=False, options=None, node=None, projector=None):
+    """Draw the assembly, one BOM group representative, or the exact selected instance.
+
+    The caller can reuse a DrawingProjector for successive sheets of one assembly.
+    P-prefixed identifiers use the one-based index in the original BOM, independent
+    of enumeration order or groups selected by the caller.
+    """
     from .drawing_views import DrawingProjector
-    if not isinstance(section,bool) or (group is not None and not isinstance(group,str)):
+    if not isinstance(section,bool) or any(v is not None and not isinstance(v,str) for v in (group,node)):
         raise ValueError("请选择有效视图和部件")
+    if projector is not None and any(projector.files.get(k)!=receipt["files"].get(k) for k in ("bom","glb")):
+        raise ValueError("投影器与装配文件不一致")
     raw=Path(receipt["files"]["bom"]).read_bytes()
     groups=defaultdict(list)
-    for item in json.loads(raw)["parts"]:
+    bom_index=None
+    for i,item in enumerate(json.loads(raw)["parts"],1):
         groups[item["group"]].append(item)
+        if node is not None and item["name"]==node:
+            if group is not None and group!=item["group"]:
+                raise ValueError("实体与零件组不匹配")
+            group=item["group"]
+            bom_index=i
+    if node is not None and bom_index is None:
+        raise ValueError("未在当前装配中找到该实体")
     if group is not None and group not in groups:
         raise ValueError("未在当前装配中找到该零件")
     defaults=_options({},receipt,group)
     fields=_options(options if options is not None else {},receipt,group)
     fingerprint=sha256(raw).hexdigest().upper()[:8]
-    number=list(groups).index(group)+1 if group else 0
-    code=f"{fingerprint}-{number:03d}"+("-S" if section else "")
-    revision="radial-3" if (receipt.get("machine") or {}).get("radial_profile") else "blade-3" if group and "blade" in group else REV
-    key=sha256(json.dumps([revision,code,fields,scale_description(receipt)],sort_keys=True).encode()).hexdigest()[:20]
+    number=f"P{bom_index:04d}" if node is not None else f"{list(groups).index(group)+1 if group else 0:03d}"
+    code=f"{fingerprint}-{number}"+("-S" if section else "")
+    key=sha256(json.dumps([REV,code,fields,scale_description(receipt)],sort_keys=True).encode()).hexdigest()[:20]
     output=Path(folder)/"drawings"/key
     index=output/"sheet.json"
     with _lock:
         if index.is_file() and (output/"sheet.dxf").is_file() and (output/"sheet.svg").is_file():
             return json.loads(index.read_bytes()),output
-        node=groups[group][0]["name"] if group else None
-        views=DrawingProjector(receipt).project(node,section=section)
+        selected=node if node is not None else (groups[group][0]["name"] if group else None)
+        if projector is None:
+            projector=DrawingProjector(receipt)
+        views=projector.project(selected,section=section)
         if section and not views.get("section"):
             raise ValueError("该零件在所选平面上无有效断面，请查看三视图")
-        meta=make_sheet(receipt,views,groups,group,fields,code,output)
+        meta=make_sheet(receipt,views,groups,group,fields,code,output,node=node)
         meta.update(code=code,options=fields,defaults=defaults,section=section,group=group,
-                    node=node,method=views["method"],basis=scale_description(receipt),
+                    node=selected,instance=node is not None,bom_index=bom_index,
+                    method=views["method"],basis=scale_description(receipt),
                     parts=[dict(group=k,label=label(k,receipt),qty=len(v)) for k,v in groups.items()])
         index.write_text(json.dumps(meta,ensure_ascii=False,allow_nan=False),encoding="utf8")
         return meta,output

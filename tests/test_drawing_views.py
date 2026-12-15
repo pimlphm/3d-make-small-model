@@ -144,3 +144,29 @@ def test_keyed_flange_no_double_lines_on_end_faces():
         assert all(x1 == 11 and x2 == 14 and y1 == y2 for (x1, y1), (x2, y2) in v["hidden"])
     assert {round(y, 4) for (x, y), _ in views["front"]["hidden"]} == {-5, 4, 7, .25, 3.75}
     assert {round(y, 4) for (x, y), _ in views["top"]["hidden"]} == {-5, 5, -3, 3, 11.25, 14.75}
+
+
+@pytest.mark.parametrize("reverse", [False,True])
+def test_circle_recognition_needs_a_complete_turn(reverse):
+    from make3d.drawing_views import _circles
+
+    def path(angles,r=10):
+        pts=[[float(11+r*np.cos(t)),float(9+r*np.sin(t))] for t in angles]
+        pts.append(pts[0])
+        return pts[::-1] if reverse else pts
+
+    rim=path(np.linspace(0,2*np.pi,32,endpoint=False))
+    # The chord closing a partial arc, a retraced blade-seat edge, and a
+    # short arc closed by a short chord must all stay editable polylines.
+    partial=path(np.linspace(0,1.5*np.pi,40))
+    a=np.linspace(0,.09,24)
+    blade=path(np.r_[a,a[-2:0:-1]],r=210)
+    short=path(a,r=210)
+    twice=path(np.linspace(0,4*np.pi,64,endpoint=False))
+    v=dict(visible=[rim,partial,blade],hidden=[rim,short,twice],circles=[],hidden_circles=[])
+    _circles(v,30)
+    assert v["visible"]==[partial,blade]
+    assert v["hidden"]==[short,twice]
+    for key in ("circles","hidden_circles"):
+        assert len(v[key])==1
+        assert v[key][0]==pytest.approx([11,9,10])

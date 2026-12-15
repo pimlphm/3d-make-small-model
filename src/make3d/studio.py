@@ -168,20 +168,69 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             pass
         return failure
 
-    def render_drawing(identifier, result, request):
+    packs = {}
+    pack_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="make3d-drawings")
+
+    def request_pack(identifier, receipt, folder, start, choices):
+        from .inspection_batch import pack
+        def work():
+            def progress(done, total):
+                with lock:
+                    packs[identifier].update(done=done, total=total)
+            try:
+                data = pack(receipt, folder, progress, choices)
+                with lock:
+                    packs[identifier].update(data, status="complete",
+                        href="/artifacts/"+identifier+"/"+data["file"])
+            except Exception as exc:
+                with lock:
+                    packs[identifier].update(status="failed", error=str(exc))
+        with lock:
+            current = packs.get(identifier)
+            if not current or (start and current["status"] != "running"):
+                packs[identifier] = dict(status="running", done=0, total=0)
+                pack_executor.submit(work)
+            return packs[identifier].copy()
+
+    def render_drawing(identifier, result, request, route="/api/drawings"):
         from .engineering_drawing import drawing
         folder=(output_dir/identifier).resolve()
         if folder.parent!=output_dir:
             raise ValueError("任务目录无效")
         files={}
-        for name in ("glb","bom","step"):
+        for name in ("glb","bom","step","parts_zip"):
             href=result["files"].get(name,"")
+            if name == "parts_zip" and not href:
+                continue
             path=(output_dir / href.removeprefix("/artifacts/")).resolve()
             if not path.is_relative_to(folder) or not path.is_file():
                 raise ValueError("此任务缺少建模文件，请重新导入")
             files[name]=path
-        meta,out=drawing({**result,"files":files},folder,group=request.get("group"),
-                         section=request.get("section",False),options=request.get("options"))
+        receipt = {**result, "files": files}
+        choices_path = folder/"drawing-choices.json"
+        def read_choices():
+            return json.loads(choices_path.read_bytes()) if choices_path.exists() else {}
+        with lock:
+            choices = read_choices()
+        if route == "/api/drawing-pack":
+            return request_pack(identifier, receipt, folder, request.get("start") is True, choices)
+        node = request.get("node")
+        opts = request.get("options", choices.get(node) if isinstance(node, str) else None)
+        meta,out=drawing(receipt,folder,group=request.get("group"),node=node,
+                         section=request.get("section",False),options=opts)
+        if route == "/api/inspection":
+            from .inspection import inspect_sheet
+            state, record = inspect_sheet(meta, out, request, endpoint=endpoint, model=model)
+            prefix = "/artifacts/"+record.relative_to(output_dir).as_posix()+"/"
+            return {**state, "svg": prefix+"balloon.svg", "dxf": prefix+"balloon.dxf",
+                    "csv": prefix+"report.csv", "xlsx": prefix+"report.xlsx", "json": prefix+"record.json"}
+        if node and request.get("remember") is True:
+            with lock:
+                choices = read_choices()
+                choices[node] = meta["options"]
+                tmp = choices_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(choices, ensure_ascii=False), encoding="utf8")
+                tmp.replace(choices_path)
         base="/artifacts/"+out.relative_to(output_dir).as_posix()+"/sheet."
         return {**meta,"dxf":base+"dxf","svg":base+"svg"}
 
@@ -215,6 +264,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         def server_close(self):
             super().server_close()
             executor.shutdown(wait=False, cancel_futures=True)
+            pack_executor.shutdown(wait=False, cancel_futures=True)
             fe_workspace.close()
             blade_workspace.close()
 
@@ -400,15 +450,15 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 self.respond(403, {"error": "Same-origin local requests only"})
                 return
             path = urlparse(self.path).path
-            if path=="/api/drawings":
+            if path in {"/api/drawings", "/api/inspection", "/api/drawing-pack"}:
                 try:
-                    body=self.body(maximum=16*1024)
+                    body=self.body(maximum=128*1024 if path == "/api/inspection" else 16*1024)
                     identifier=body.get("job")
                     with lock:
                         job=jobs.get(identifier) if isinstance(identifier,str) else None
                     if not job or job.get("status")!="complete":
                         raise ValueError("请先完成三维建模")
-                    sheet=render_drawing(identifier,job["result"],body)
+                    sheet=render_drawing(identifier,job["result"],body,path)
                     self.respond(200,sheet)
                 except (ValueError,KeyError,TypeError,OSError) as exc:
                     self.respond(400,{"error":str(exc)})

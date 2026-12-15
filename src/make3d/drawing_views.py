@@ -365,11 +365,24 @@ def _circles(view,span):
             m=np.column_stack((2*q,np.ones(len(q))))
             fitted=np.linalg.lstsq(m,(q*q).sum(axis=1),rcond=None)[0]
             center=origin+fitted[:2]
-            radius=np.linalg.norm(xy-center,axis=1)
-            if np.ptp(radius)>threshold or np.max(np.linalg.norm(np.diff(xy,axis=0),axis=1))>radius.mean()*.5:
+            radial=xy-center
+            radius=np.linalg.norm(radial,axis=1)
+            r=float(radius.mean())
+            # A trimmed blade edge can run out and back along a small arc.
+            # Its points fit a circle perfectly but the loop does not wind
+            # around the centre. Include the closing edge in both checks.
+            nxt=np.roll(radial,-1,axis=0)
+            if (r<=threshold or np.ptp(radius)>threshold
+                    or np.max(np.linalg.norm(nxt-radial,axis=1))>r*.5):
                 retained.append(path)
                 continue
-            view[circles].append([float(center[0]),float(center[1]),float(radius.mean())])
+            steps=np.arctan2(radial[:,0]*nxt[:,1]-radial[:,1]*nxt[:,0],
+                             (radial*nxt).sum(axis=1))
+            if (abs(abs(steps.sum())-math.tau)>1e-6
+                    or np.abs(steps).sum()>math.tau+1e-6):
+                retained.append(path)
+                continue
+            view[circles].append([float(center[0]),float(center[1]),r])
         view[lines]=retained
 
 

@@ -1,3 +1,4 @@
+import { inspectionPanel, post } from './inspection.js';
 const $ = id => document.getElementById(id);
 let generation = 0;
 
@@ -15,7 +16,10 @@ export function showDrawing(result, job, rescale) {
   panel.innerHTML = '<div class="drawing-bar"><h3>工程图</h3>' +
     '<select aria-label="图纸范围" id="drawing-part"><option value="">总图</option></select>' +
     '<select id="drawing-view" aria-label="工程图视图"><option value="">三视图</option><option value="section">轴向断面</option></select>' +
+    '<button id="drawing-qc" disabled>气泡质检</button><button id="drawing-pack">全部单件图</button>' +
+    '<a id="drawing-archive" hidden download="single-parts.zip">下载整包</a>' +
     '<a id="drawing-dxf" hidden>下载 DXF</a></div>' +
+    '<div id="drawing-export" role="status"></div><section id="inspection" hidden></section>' +
     '<div id="drawing-message" role="status"></div>' +
     '<div id="drawing-document" hidden>' +
     '<a id="drawing-open" target="_blank" rel="noopener" title="在新窗口放大图纸"><img id="drawing-preview" alt="三维模型二维工程图"></a>' +
@@ -34,17 +38,49 @@ export function showDrawing(result, job, rescale) {
     scale.querySelector('form').onsubmit = event => {event.preventDefault();rescale(diameter.valueAsNumber);};
     msg.after(scale);
   }
-  const revisions = new Map();
-  let loaded = false, defaults = null;
+  const quality = inspectionPanel($('inspection'), doc, $('drawing-qc'));
+  const pack = $('drawing-pack'), archive = $('drawing-archive'), progress = $('drawing-export');
+  let loaded = false, defaults = null, active = null, count = 0;
+  pack.onclick = async () => {
+    if (quality.dirty()) {progress.textContent = '请先保存当前检验记录';return;}
+    pack.disabled = archive.hidden = true;
+    progress.textContent = '正在生成单件图与检验表…';
+    try {
+      let start = true;
+      while (pack.isConnected) {
+        const data = await post('/api/drawing-pack',{job,start});
+        if (data.status === 'failed') throw Error(data.error);
+        if (data.status === 'complete') {
+          archive.href = data.href+'?t='+Date.now();
+          archive.hidden = false;
+          progress.textContent = data.total+' 张单件三视图 · '+data.features+' 项检验 · 含已保存的三视图记录';
+          archive.click();
+          break;
+        }
+        start = false;
+        progress.textContent = '正在打包单件三视图与检验表　'+data.done+' / '+(data.total || count);
+        await new Promise(resolve=>setTimeout(resolve,1200));
+      }
+    } catch (e) {progress.textContent = e.message;}
+    finally {pack.disabled = false;}
+  };
+  const modified = () => {archive.hidden = true; progress.textContent = '';};
+  panel.oninspectionchange = modified;
+  panel.onpartdrawing = name => {
+    if (![...part.options].some(o=>o.value===name)) return;
+    part.value=name;view.value='';part.onchange();
+    panel.scrollIntoView({block:'start',behavior:'smooth'});
+  };
   const fill = opt => {
     form.elements.title.value = opt.title;
     form.elements.material.value = opt.material;
     [...form.querySelectorAll('[name=note]')].forEach((el,i) => el.value = opt.notes[i]);
   };
-  async function refresh(initial) {
+  async function refresh(initial, options) {
     const current = ++generation;
-    const group = part.value || null, section = Boolean(view.value);
-    const options = revisions.get(group);
+    quality.close();
+    const node = part.value || null, section = Boolean(view.value);
+    $('drawing-qc').disabled = true;
     link.hidden = true;
     if (!loaded) doc.hidden = true;
     else $('drawing-open').hidden = true;
@@ -53,26 +89,35 @@ export function showDrawing(result, job, rescale) {
       let data = initial;
       if (!data) {
         const response = await fetch('/api/drawings',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({job,group,section,options})});
+          body:JSON.stringify({job,node,section,options,remember:!!options})});
         data = await response.json();
         if (!response.ok) throw Error(data.error);
       }
       if (current !== generation) return;
       if (!loaded) {
-        for (const item of data.parts) {
-          const option = new Option(item.label + (item.qty>1 ? ' × '+item.qty : ''),item.group);
-          option.title = item.group;
+        const bom = await (await fetch(result.files.bom)).json();
+        if (current !== generation) return;
+        const labels = new Map(data.parts.map(x=>[x.group,x.label]));
+        count = bom.parts.length;
+        pack.textContent = '全部单件图 ('+count+')';
+        bom.parts.forEach((item,i) => {
+          const prefix = 'P'+String(i+1).padStart(4,'0');
+          const option = new Option(prefix+'  '+(labels.get(item.group)||item.group)+' · '+item.name,item.name);
+          option.title = item.name;
           part.append(option);
-        }
+        });
         loaded = true;
       }
+      active = {job,node,section,options:data.options};
       defaults = data.defaults;
+      $('drawing-qc').disabled = !count;
+      if(options) modified();
       fill(data.options);
       link.href = data.dxf;
       link.download = data.code+'.dxf';
       $('drawing-open').href = $('drawing-preview').src = data.svg;
       link.hidden = doc.hidden = $('drawing-open').hidden = false;
-      msg.textContent = data.basis+'　·　1∶1 mm　·　'+data.dimensions_mm.length+' 项标注';
+      msg.textContent = (node ? data.code+'　·　'+node+'　·　' : '')+data.basis+'　·　1∶1 mm　·　'+data.dimensions_mm.length+' 项标注';
       if (location.hash==='#drawing-panel') panel.scrollIntoView({block:'start'});
     } catch(error) {
       if (current !== generation) return;
@@ -83,13 +128,26 @@ export function showDrawing(result, job, rescale) {
       msg.append(retry);
     }
   }
-  part.onchange = view.onchange = () => {doc.hidden = true; refresh();};
+  part.onchange = view.onchange = () => {
+    if (!quality.canLeave()) {
+      part.value = active.node || ''; view.value = active.section ? 'section' : '';return;
+    }
+    doc.hidden = true;return refresh();
+  };
+  $('drawing-qc').onclick = async () => {
+    if (!quality.canLeave()) return;
+    if (!part.value) {
+      part.selectedIndex=1; view.value='';
+      await refresh();
+      if ($('drawing-qc').disabled) return;
+    }
+    quality.toggle(active);
+  };
   $('drawing-reset').onclick = () => { if(defaults) fill(defaults); };
   form.onsubmit = event => {
     event.preventDefault();
     const data = new FormData(form);
-    revisions.set(part.value||null,{title:data.get('title'),material:data.get('material'),notes:data.getAll('note')});
-    refresh();
+    refresh(null,{title:data.get('title'),material:data.get('material'),notes:data.getAll('note')});
   };
   refresh(result.drawing);
 }

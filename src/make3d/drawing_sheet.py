@@ -71,7 +71,42 @@ def default_notes(receipt, group=None):
     op=part["operation"] if part else ""
     name=(group or (receipt.get("machine") or {}).get("family") or
           (receipt.get("recipe") or {}).get("model_kind") or (receipt.get("structure_graph") or {}).get("engine_kind") or "").lower()
-    if "blade" in op or "blade" in name or "vane" in name:
+    p=(part or {}).get("parameters",{})
+    if op in {"bolt_row","nut_row"} and "radius" in p:
+        d=num(2*p["radius"])
+        flats=num(1.85*p["radius"]*math.sqrt(3))
+        if op=="bolt_row":
+            specific=[f"杆径 Ø{d} mm，夹持段长 {num(p['grip'])} mm，六角对边 {flats} mm。",
+                      "复核头下过渡。螺纹仅示公称包络，牙型、螺距、强度等级及配合待核定。"]
+        else:
+            specific=[f"公称孔径 Ø{d} mm，六角对边 {flats} mm，复核支承面。",
+                      "图示孔为螺纹包络，牙型、螺距、配合和强度等级待核定。"]
+    elif any(word in name for word in ("_bolt","_nut","_stud")):
+        specific=["复核螺纹公称尺寸、螺距、等级和支承端面。","核对安装孔与配合件，螺纹细节另行核定。"]
+    elif "rollers" in name and op=="cylinder_row":
+        specific=[f"滚子公称直径 Ø{num(2*p['radius'])} mm，长度 {num(p['height'])} mm。",
+                  "核对圆度、母线及两端修形，滚道配合和分组选配要求待审。"]
+    elif "_race" in name:
+        specific=["核对滚道相对配合面的同轴度及端面跳动。","核定滚道修形、表面硬度、淬硬层深度和装配游隙。"]
+    elif name.endswith("_key"):
+        specific=["复核平键宽、高和有效长度，检查两侧工作面的平行度。","与轴及轮毂键槽配对检查，顶隙和配合等级待核定。"]
+    elif "spoke" in name:
+        specific=["以轮毂侧和轮缘侧弧面为定位依据，核对两端曲率。","检查弧形过渡、端部贴合和同轮各轮辐质量差。"]
+    elif "slot_liner" in name or "winding" in name:
+        specific=["按槽形核对包络、长度与绝缘间隙。","本图为安装包络，导体截面、匝数及绝缘体系另定。"]
+    elif "coupling_pin" in name or "coupling_bush" in name:
+        specific=["按柱销中心线检查外圆、端面和套孔配合。","核对弹性套接触长度、压垫位置和轴向间隙。"]
+    elif any(word in name for word in ("strut","stand","saddle")):
+        specific=["两端贴合轮廓按配合件曲面核对，保留定位基准。","检查支承面和接合面，不得侵入旋转件工作间隙。"]
+    elif op=="airfoil_blade_row":
+        specific=["叶根、叶中、叶尖为设计截面，最终座面按 STEP 实体核对。","核对扭转和前后缘，复核叶根与叶座的贴合及相邻件间隙。"]
+    elif op=="extrude" and ("blade" in name or "vane" in name):
+        specific=["按叶片型线和端面定位，核对弯曲方向和进出口边。","复核叶片厚度分布、安装位置及端部接合面。"]
+    elif op=="revolve":
+        specific=["按回转轴线和定位端面装夹，复核各档外径及轴向台阶。","核对接合面、过渡轮廓及端面跳动。"]
+    elif op=="tube" and "flange" not in name and "shaft" not in name:
+        specific=["以配合圆柱面和端面为基准，复核内外径和壁厚。","核对两端定位面、同轴度及相邻件的装配间隙。"]
+    elif "blade" in op or "blade" in name or "vane" in name:
         specific=["叶型按三维曲面加工，检查根、中、尖截面及扭角。","保护前后缘，检查叶根过渡和表面缺陷，成组复核质量差。"]
     elif "flange" in name or (receipt.get("machine") or {}).get("radial_profile") and group=="main_shaft":
         specific=["以内孔和定位端面为基准，复核外圆跳动及端面平行度。","孔系、键槽如有，按核定分度及配合要求加工，清理孔口。"]
@@ -102,6 +137,14 @@ def default_notes(receipt, group=None):
         specific=["以主平面及定位边为基准，核对外轮廓、厚度和孔位。","加工后检查平面度、孔径及边缘缺陷，保持定位面完好。"]
     else:
         specific=["按核定基准加工定位面和安装孔，复检配合尺寸及形位偏差。","装配时核对定位面和连接关系，检查运动间隙与干涉。"]
+    # A cutter's height can exceed the part thickness. Only its pitch and
+    # diameter describe the pattern independently of the final intersection.
+    for cut in (part or {}).get("cuts",[]):
+        if cut["operation"]=="cylinder_row":
+            c=cut["parameters"]
+            specific[1]=(f"孔阵列 {c['count']} × Ø{num(2*c['radius'])} mm，"
+                         f"分度圆 Ø{num(2*c['orbit_radius'])} mm，深度及配合待复核。")
+            break
     return [*specific,"清除毛刺、切屑与油污，锐边按核定工艺倒钝，成品防护。",
             "投产前确认材料、热处理、粗糙度、公差及验收限值。"]
 
@@ -141,6 +184,7 @@ class Sheet:
         self.svg=['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" width="1680" height="1188">',
                   '<rect width="420" height="297" fill="#fff"/>']
         self.measurements=[]
+        self.anchors=[]
         self.doc.set_modelspace_vport(height=310*factor,center=(210*factor,148.5*factor))
         self.doc.header["$EXTMIN"]=(0,0,0)
         self.doc.header["$EXTMAX"]=(420*factor,297*factor,0)
@@ -187,7 +231,7 @@ class Sheet:
         dash=' stroke-dasharray="2.5 1"' if layer=="HIDDEN" else ""
         self.svg.append(f'<circle cx="{x}" cy="{297-y}" r="{r}" fill="none" stroke="{LAYERS[layer][3]}" stroke-width="{LAYERS[layer][1]/100}"{dash}/>')
 
-    def dim(self,p1,p2,offset,*,vertical=False,diameter=False):
+    def dim(self,p1,p2,offset,*,vertical=False,diameter=False,label=None):
         # Keep native DIMENSION entities with anonymous graphics blocks. The
         # browser draws a vector preview at the same extension-line coordinates.
         if vertical:
@@ -217,6 +261,11 @@ class Sheet:
             mid=x2+9
             mark([(x2,offset),(x2+17,offset)])
         xy=(offset-2.25,mid) if vertical else (mid,offset+2.25)
+        # Match the actual SVG text centre, including narrow dimensions whose
+        # text is displaced outside the witness lines. SVG has its origin at top left.
+        self.anchors.append(dict(x=float(xy[0]),y=float(297-xy[1]),
+                                 vertical=bool(vertical),diameter=bool(diameter),
+                                 label=label or ("直径" if diameter else "长度")))
         self.text(*xy,("Ø" if diameter else "")+num(expected),2.95,"DIM",center=True,vertical=vertical,draft=True)
 
     def view(self,view,xy,axes=None):
@@ -240,5 +289,5 @@ class Sheet:
         path.mkdir(parents=True,exist_ok=True)
         self.doc.saveas(path/"sheet.dxf")
         (path/"sheet.svg").write_text("".join(self.svg)+"</svg>",encoding="utf8")
-        return {"dimensions_mm":self.measurements,"entities":len(self.m),"paper_mm":[420,297],
+        return {"dimensions_mm":self.measurements,"anchors":self.anchors,"entities":len(self.m),"paper_mm":[420,297],
                 "paper_to_model":self.f,"units":"mm","layers":list(LAYERS)}
