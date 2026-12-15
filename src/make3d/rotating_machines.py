@@ -228,6 +228,13 @@ class _Layout:
                   start, height, _BEARING, rotating=True)
         self.tube(f"{label}_bearing_outer_race", f"{end}轴承外圈", shaft + width, shaft + width*.56,
                   start, height, _BEARING)
+        # A roller is neither rigidly attached to the shaft nor a welded
+        # bridge between races. Its two nominal contacts are lines, not faces.
+        self.add(f"{label}_bearing_rollers", f"{end}圆柱滚子", "cylinder_row",
+                 {"orbit_radius": shaft + width*.46, "radius": width*.10,
+                  "height": .76*height, "count": 12}, start+.12*height, _BEARING)
+        self.components[-1]["rolling_between"] = [
+            f"{label}_bearing_inner_race", f"{label}_bearing_outer_race"]
         self.clearance[f"{label}_bearing_race_gap"] = width*.20
         return shaft + width
 
@@ -236,6 +243,32 @@ def _rectangular_strut(radius_low, radius_high, width, angle):
     c, s = math.cos(angle), math.sin(angle)
     return [[r*c-t*s, r*s+t*c] for r, t in [(radius_low, -width/2), (radius_high, -width/2),
                                            (radius_high, width/2), (radius_low, width/2)]]
+
+
+def _jacket(inner, outer, height, z):
+    return {"operation": "tube", "parameters": {"outer_radius": outer, "inner_radius": inner, "height": height},
+            "position": [0, 0, z], "rotation": [0, 0, 0]}
+
+
+def _seated_strut(layout, name, label, seat, bore, width, angle, z, height):
+    # Intersect a prismatic rib with the annulus in part coordinates. The same
+    # two cylinders define the opposing housing and barrel seats.
+    pad = width/3
+    layout.add(name, label, "extrude", {"height": height,
+               "polygon": _rectangular_strut(seat-pad, bore+pad, width, angle)}, z, _STATIONARY,
+               cuts=[_cylinder_cut(seat, 1.2*height, (0, 0, -.1*height)),
+                     _jacket(bore, bore+2*width, 1.2*height, -.1*height)])
+
+
+def _bores(orbit, radius, start, depth, count=8):
+    return {"operation": "cylinder_row", "parameters": {"orbit_radius": orbit, "radius": radius,
+            "height": depth, "count": count}, "position": [0, 0, start], "rotation": [0, 0, 0]}
+
+
+def _ties(layout, name, label, orbit, radius, start, end, count=8):
+    pattern = {"orbit_radius": orbit, "radius": radius, "count": count}
+    layout.add(name+"_bolts", label+"贯穿螺栓", "bolt_row", {**pattern, "grip": end-start}, end, _BEARING)
+    layout.add(name+"_nuts", label+"锁紧螺母", "nut_row", pattern, start, [.31,.36,.4,1])
 
 
 def _axial_stages(layout, prefix, start, stop, stages, *, rotor_tip, blade_count):
@@ -272,8 +305,9 @@ def _axial_stages(layout, prefix, start, stop, stages, *, rotor_tip, blade_count
                                     (-31*sign, -18*sign), 0, 0, count+3,
                                     camber=-sign*.078, thickness=.11)
         guide["root_radius"] = root+.042*r
+        guide["tip_radius"] = .908*r
         layout.add(name+"_stator_vane", f"{name} 导向静叶", "airfoil_blade_row",
-                   guide, stator_z, _STATIONARY)
+                   guide, stator_z, _STATIONARY, cuts=[_jacket(.898*r, r, 2*axial, -axial)])
 
 
 def _gas_turbine(layout, counts):
@@ -284,14 +318,15 @@ def _gas_turbine(layout, counts):
         z = location*l
         outer = layout.bearing(prefix, z, .035*l)
         for i in range(4):
-            layout.add(f"{prefix}_bearing_strut_{i+1}", "轴承径向支撑", "extrude",
-                       {"polygon": _rectangular_strut(outer-.006*r, .953*r, .038*r, math.pi*i/2), "height": .035*l},
-                       z, _STATIONARY)
+            _seated_strut(layout, f"{prefix}_bearing_strut_{i+1}", "轴承径向支撑",
+                          outer, .948*r, .038*r, math.pi*i/2, z, .035*l)
     _axial_stages(layout, "compressor", .105, .387, counts["compressor_stages"], rotor_tip=.870*r, blade_count=26)
     _axial_stages(layout, "power_turbine", .630, .883, counts["turbine_stages"], rotor_tip=.865*r, blade_count=22)
     layout.tube("combustor_outer_liner", "燃烧室外衬", .861*r, .833*r, .420*l, .174*l, _HOT)
     liner = max(.392*r, s+.07*r)
     layout.tube("combustor_inner_liner", "燃烧室内衬", liner, liner-.026*r, .420*l, .174*l, _HOT)
+    layout.tube("combustor_dome", "燃烧室带孔头部连接环", .948*r, liner-.026*r, .408*l,
+                .012*l, _HOT, cuts=[_bores(.605*r, .119*r, -.002*l, .016*l, 12)])
     layout.tube("exhaust_diffuser_ring", "排气扩压短节", .948*r, .906*r, .962*l, .038*l, _STATIONARY)
     layout.clearance["nominal_rotor_tip_to_stator_ring_radial"] = .028*r
 
@@ -315,22 +350,31 @@ def _radial_machine(layout, count, *, compressor):
     layout.drive_shaft(.503*l)
     tube_wall = .025*r
     sleeve_radius = p+tube_wall
-    sleeve_start = max(.885*r, math.sqrt(r*r-sleeve_radius*sleeve_radius)*.995)
+    sleeve_start = .78*r
     outlet_center = .475*l
     shell_start = .175*l
-    shell_height = .470*l
+    wall_start = shell_start + .035*l
+    shell_height = .645*l-wall_start
     casing = "discharge_casing" if compressor else "volute_casing"
     casing_name = "排气集流壳体" if compressor else "偏心集流壳体"
-    layout.add(casing, casing_name, "cylinder", {"radius": r, "height": shell_height}, shell_start, _SHELL,
+    layout.add(casing, casing_name, "cylinder", {"radius": r, "height": shell_height}, wall_start, _SHELL,
                cuts=[_cylinder_cut(.913*r, shell_height+2*tube_wall, (.045*r, 0, -tube_wall)),
-                     _cylinder_cut(p, .72*r, (.66*r, 0, outlet_center-shell_start), (0, 90, 0))])
+                     _cylinder_cut(p, .72*r, (.66*r, 0, outlet_center-wall_start), (0, 90, 0))])
     layout.tube("inlet_nozzle", "轴向吸入口", sleeve_radius, p, 0, shell_start, _STATIONARY)
     layout.tube("inlet_cover", "前端进液盖" if not compressor else "进气端盖", r, p,
                 shell_start, .035*l, _STATIONARY)
     layout.tube("outlet_nozzle", "侧向排出口", sleeve_radius, p, outlet_center,
-                1.32*r-sleeve_start, _STATIONARY, x=sleeve_start, rotation=(0, 90, 0))
+                1.32*r-sleeve_start, _STATIONARY, x=sleeve_start, rotation=(0, 90, 0),
+                cuts=[_cylinder_cut(r, 2.4*sleeve_radius, (-1.2*sleeve_radius,0,-sleeve_start), (0,90,0))])
+    for port_id, title, z, x, rotation in (("inlet", "进口", 0, 0, (0,0,0)),
+                                          ("outlet", "出口", outlet_center, 1.27*r, (0,90,0))):
+        layout.tube(port_id+"_flange", title+"接管法兰", sleeve_radius+.086*r, sleeve_radius, z,
+                    .05*r, _STATIONARY, x=x, rotation=rotation,
+                    cuts=[_bores(sleeve_radius+.043*r, .016*r, -.01*r, .07*r)])
     clearance = .009*r
-    layout.tube("back_cover", "后端密封盖", r, s+clearance, .645*l, .045*l, _STATIONARY)
+    seat = max((s+.13*r)+.024*r, .405*r)
+    layout.tube("back_cover", "后端密封盖", r, s+clearance, .645*l, .045*l, _STATIONARY,
+                cuts=[_bores(seat+.081*r,.014*r,-.01*l,.065*l)])
     backplate_z = .505*l
     layout.tube("impeller_backplate", "叶轮后盘", .783*r, s, backplate_z, .035*l, _ROTOR, rotating=True)
     eye = max(s+.021*r, .87*p, .255*r)
@@ -350,6 +394,11 @@ def _radial_machine(layout, count, *, compressor):
         layout.add(f"diffuser_vane_{i+1:02d}", f"扩压导叶 {i+1}", "extrude",
                    {"polygon": _curved_vane(.805*r, .858*r, angle, .28, .015*r),
                     "height": backplate_z-blade_start}, blade_start, _STATIONARY)
+    layout.tube("diffuser_pilot", "扩压器后盖定位筒", .848*r, .816*r, .531*l, .114*l, _STATIONARY)
+    layout.tube("bearing_carrier", "双轴承座整体连接筒", seat+.038*r, seat, .69*l, .26*l, _SHELL)
+    layout.tube("carrier_flange", "轴承座安装法兰", seat+.122*r, seat+.038*r, .69*l,
+                .025*l, _STATIONARY, cuts=[_bores(seat+.081*r,.014*r,-.01*l,.05*l)])
+    _ties(layout, "carrier", "轴承座法兰", seat+.081*r, .012*r, .645*l, .715*l)
     for prefix, z in (("front", .721*l), ("rear", .903*l)):
         outside = layout.bearing(prefix, z, .047*l)
         layout.tube(prefix+"_bearing_housing", "轴承座", max(outside+.024*r, .405*r), outside,
@@ -361,7 +410,9 @@ def _radial_machine(layout, count, *, compressor):
 def _motor(layout):
     l, r, s = layout.length, layout.radius, layout.shaft
     layout.drive_shaft()
-    layout.tube("motor_casing", "电机机座", r, .945*r, .120*l, .760*l, _SHELL)
+    bolt_circle = .972*r
+    drill = _bores(bolt_circle, .011*r, -.02*l, .8*l)
+    layout.tube("motor_casing", "电机机座", r, .945*r, .163*l, .671*l, _SHELL, cuts=[drill])
     rotor = .596*r
     gap = .009*r
     stack_start, stack_height = .278*l, .444*l
@@ -376,12 +427,21 @@ def _motor(layout):
     layout.add("stator_winding", "定子绕组槽内几何包络", "cylinder_row",
                {"radius": .049*r, "height": .538*l, "orbit_radius": slot_center, "count": slots},
                .231*l, _COPPER)
+    for i in range(slots):
+        phi = math.tau*i/slots
+        layout.tube(f"slot_liner_{i+1:02d}", "绕组绝缘槽衬", slot_radius, .049*r, stack_start,
+                    stack_height, [.74,.56,.32,1], x=slot_center*math.cos(phi), y=slot_center*math.sin(phi))
+    _ties(layout, "motor", "机座端盖", bolt_circle, .009*r, .120*l, .877*l)
     for prefix, z in (("front", .120*l), ("rear", .834*l)):
         outside = layout.bearing(prefix, z, .043*l)
         cover = "前端盖" if prefix == "front" else "后端盖"
-        layout.tube(prefix+"_end_cover", cover, r, outside, z, .043*l, _STATIONARY)
-    layout.add("terminal_box", "接线盒几何包络", "box", {"size": [.54*r, .22*r, .20*l]},
-               .51*l, _STATIONARY, y=1.108*r)
+        layout.tube(prefix+"_end_cover", cover, r, outside, z, .043*l, _STATIONARY, cuts=[drill])
+    layout.add("terminal_saddle", "接线盒曲面安装座", "box", {"size": [.48*r,.16*r,.17*l]},
+               .51*l, _STATIONARY, y=.97*r, cuts=[_cylinder_cut(r,.2*l,(0,-.97*r,-.1*l))])
+    layout.add("terminal_box", "接线盒", "box", {"size": [.54*r, .18*r, .2*l]},
+               .51*l, _STATIONARY, y=1.14*r)
+    layout.add("terminal_lid", "接线盒盖", "box", {"size": [.56*r, .027*r, .21*l]},
+               .51*l, _BEARING, y=1.2435*r)
     layout.clearance["rotor_to_stator_air_gap_radial"] = gap
     layout.clearance["winding_to_slot_radial"] = .006*r
 
@@ -413,8 +473,10 @@ def _axial_fan(layout, count):
     bore = .947*radius
     ring_width = .035*length
     layout.tube("fan_casing", "风筒机壳", radius, bore, ring_width, length-2*ring_width, _SHELL)
-    layout.tube("inlet_flange", "进气口法兰环", radius, .938*radius, 0, ring_width, _STATIONARY)
-    layout.tube("outlet_flange", "出气口法兰环", radius, .938*radius, length-ring_width, ring_width, _STATIONARY)
+    layout.tube("inlet_flange", "进气口法兰环", radius, .938*radius, 0, ring_width, _STATIONARY,
+                cuts=[_bores(.969*radius, .012*radius, -ring_width, 3*ring_width, 12)])
+    layout.tube("outlet_flange", "出气口法兰环", radius, .938*radius, length-ring_width, ring_width, _STATIONARY,
+                cuts=[_bores(.969*radius, .012*radius, -ring_width, 3*ring_width, 12)])
 
     root = max(.322*radius, shaft+.096*radius)
     tip = .912*radius
@@ -441,10 +503,8 @@ def _axial_fan(layout, count):
         support_outer = max(.258*radius, race+.028*radius)
         layout.tube(side+"_bearing_housing", "轴承套座", support_outer, race, start, height, _STATIONARY)
         for index in range(4):
-            support = _rectangular_strut(support_outer-.004*radius, bore+.003*radius,
-                                         .052*radius, math.pi*index/2)
-            layout.add(f"{side}_support_strut_{index+1}", "风筒径向支架", "extrude",
-                       {"polygon": support, "height": height}, start, _STATIONARY)
+            _seated_strut(layout, f"{side}_support_strut_{index+1}", "风筒径向支架",
+                          support_outer, bore, .052*radius, math.pi*index/2, start, height)
     layout.clearance["nominal_fan_tip_to_duct_radial"] = bore-tip
 
 
@@ -489,7 +549,8 @@ def compile_rotating_machine(recipe):
         raise ValueError("装配所需间隙不满足模板边界。")
     assumptions = ["模板补全缺失尺寸和不可见部件。报告逐项列出草图标注和模板来源。",
                    "模型长度沿主轴计。壳体名义外径独立于侧接管与外部附件。",
-                   "轴承内外圈作为概念几何。滚动体、预紧及动力刚度需要独立工程数据。",
+                   "轴承用内外圈和圆柱滚子表示名义线接触。滚子按安装位置显示，不并入主轴惯量。保持架、预紧和刚度待核。",
+                   "螺纹按公称包络简化，未求解齿形、预紧与摩擦。部件几何接触不等同于强度校核。",
                    "模型用于结构与附件布置复核。额定性能、材料强度和制造公差需要结合工程资料验证。", *scope]
     spec = validate_cad({"name": recipe["name"], "units": "mm", "assumptions": assumptions, "parts": layout.parts})
     report = {"schema_version": 1, "family": family, "family_label": MACHINE_FAMILIES[family],
@@ -513,6 +574,9 @@ def _check_running_clearance(parts, report):
         raise ValueError("装配缺少预期的独立实体或实体名称重复。")
     rotor = [(part, _bounds(part.shape)) for part in parts if roles[part.group] == "rotating"]
     stator = [(part, _bounds(part.shape)) for part in parts if roles[part.group] == "stationary"]
+    from .solid_connections import verify_connections
+    rolling = {p["id"]:p["rolling_between"][0] for p in report["components"] if "rolling_between" in p}
+    rolling_checks = 0
     exact_checks = 0
     tightest = None
     tolerance = 1e-5  # millimetres
@@ -520,13 +584,17 @@ def _check_running_clearance(parts, report):
         for fixed, fixed_bounds in stator:
             if any(a[1]+tolerance < b[0] or b[1]+tolerance < a[0] for a, b in zip(bounds, fixed_bounds)):
                 continue
+            if rolling.get(fixed.group) == moving.group:
+                rolling_checks += 1
+                continue
             clearance = moving.shape.distance(fixed.shape)
             exact_checks += 1
             if not math.isfinite(clearance) or clearance <= tolerance:
                 raise ValueError(f"转静实体间隙不足：{moving.name} / {fixed.name}。")
             if tightest is None or clearance < tightest[0]:
                 tightest = (clearance, moving.name, fixed.name)
-    return {"stationary_solids": len(stator), "rotating_solids": len(rotor), "bounds_rejected_pairs": len(stator)*len(rotor)-exact_checks,
+    return {"stationary_solids": len(stator), "rotating_solids": len(rotor), "bounds_rejected_pairs": len(stator)*len(rotor)-exact_checks-rolling_checks,
+            "intentional_roller_pairs": rolling_checks, "connections":verify_connections(parts,report["components"]),
             "exact_brep_pairs_checked": exact_checks, "minimum_exact_clearance_mm": tightest[0] if tightest else None,
             "minimum_exact_clearance_pair": list(tightest[1:]) if tightest else None,
             "scope": "Rotating versus stationary parts, using separating bounds and exact B-rep distances."}

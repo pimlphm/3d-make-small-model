@@ -18,7 +18,7 @@ const groupNames = {
   motor_housing: '电机壳体', stator: '静子', rotor: '转子', casing: '机匣', shaft: '轴', hub: '轮毂',
 };
 const operations = {
-  revolve: '旋转成形', tube: '管状实体', box: '块体', cylinder: '圆柱', cone: '圆锥', sphere: '球体',
+  bolt_row: '带杆螺栓', nut_row: '六角螺母', cylinder_row: '圆柱阵列', pipe:'扫掠管件', revolve: '旋转成形', tube: '管状实体', box: '块体', cylinder: '圆柱', cone: '圆锥', sphere: '球体',
   extrude: '拉伸成形', polyline_sweep: '沿轨迹扫掠', loft: '截面放样', ring: '环形实体',
   airfoil_blade_row: '叶型阵列', profiled_blade_row: '叶型阵列', profiled_blade: '单叶片', aero_blisk: '整体叶盘',
 };
@@ -138,6 +138,7 @@ function template(host) {
       <div class="mi-detail" hidden>
         <div class="mi-detail-head"><div><h4></h4><code class="mi-detail-id"></code></div><div class="mi-actions"><button class="mi-unmark" type="button" hidden>取消高亮</button><a class="mi-view" href="#viewport" hidden>三维定位</a><a class="mi-section-view" href="#viewport" title="在内部剖视中显示当前高亮" hidden>剖视定位</a></div></div>
         <p class="mi-group-note" hidden></p><dl class="mi-facts"></dl>
+        <details class="mi-joints" hidden><summary>查看连接</summary><div></div></details>
         <div class="mi-parts-wrap" tabindex="0" aria-label="该组的命名独立实体"><table class="mi-parts"><thead><tr><th scope="col">独立实体</th><th scope="col">体积 / cm³</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>`;
@@ -150,7 +151,30 @@ export function mountMachineInspector(host, { onHighlight = () => {} } = {}) {
   const rows = find('.mi-groups'), parts = find('.mi-parts tbody'), counts = find('.mi-counts');
   const viewLink = find('.mi-view'), sectionLink = find('.mi-section-view'), removeMark = find('.mi-unmark'), archive = find('.mi-archive');
   let request, groups = [], visible = [], selected, selectedPart, notes = new Map();
-  let hasPreview = false;
+  let hasPreview = false, interfaces = [];
+  const joints = find('.mi-joints');
+  function showJoints() {
+    const current = selectedPart || (selected.parts.length === 1 ? selected.parts[0] : null);
+    const links = current ? interfaces.filter(link => link.a === current.name || link.b === current.name) : [];
+    joints.hidden = !links.length;
+    joints.querySelector('summary').textContent = '查看连接 · ' + links.length;
+    joints.querySelector('div').replaceChildren(...links.map(link => {
+      const other = link.a === current.name ? link.b : link.a;
+      const button = element('button', '');
+      button.type = 'button';
+      button.dataset.mate = other;
+      button.disabled = !hasPreview;
+      const line = link.method === 'rolling_line';
+      const value = line ? withUnit(link.length_mm, 'mm') : withUnit(link.area_mm2, 'mm²');
+      button.append(element('span', other), element('strong', (line ? '滚道 ' : link.method === 'coaxial_pattern' ? '阵列 ' : '贴合 ') + value));
+      button.title = '单独查看这两个实体';
+      button.onclick = () => {
+        removeMark.hidden = false;
+        onHighlight([current.name,other], true);
+      };
+      return button;
+    }));
+  }
 
   function clearMark() {
     removeMark.hidden = true;
@@ -181,6 +205,8 @@ export function mountMachineInspector(host, { onHighlight = () => {} } = {}) {
       : [['独立实体', fmt(selected.parts.length)], ['外包尺寸 X × Y × Z', boundsOf(selected.parts)],
         ['实体有效性', `${fmt(selected.parts.filter(part => part.solid_valid).length)} / ${fmt(selected.parts.length)} 已通过`]];
     if (selected.role === 'rotating' || selected.role === 'stationary') entries.unshift(['结构角色', selected.role === 'rotating' ? '旋转部件' : '静止部件']);
+    if (selected.id.endsWith('_bearing_rollers')) entries[0][1] = '滚子 · 装配位置';
+    showJoints();
     facts(find('.mi-facts'), entries);
   }
 
@@ -252,6 +278,8 @@ export function mountMachineInspector(host, { onHighlight = () => {} } = {}) {
     selected = undefined;
     selectedPart = undefined;
     notes = new Map();
+    interfaces = [];
+    joints.open = false;
     hasPreview = false;
     clearMark();
     filter.value = '';
@@ -304,7 +332,11 @@ export function mountMachineInspector(host, { onHighlight = () => {} } = {}) {
       if (pending !== request) return;
       groups = packageParts(bom, result.machine?.components);
       notes = structureNotes(result);
-      facts(counts, [['部件组', fmt(groups.length)], ['独立实体', fmt(bom.parts.length)]]);
+      const links = result.machine?.geometry_verification?.connections?.interfaces;
+      interfaces = Array.isArray(links) ? links : [];
+      const headline = [['部件组', fmt(groups.length)], ['独立实体', fmt(bom.parts.length)]];
+      if (interfaces.length) headline.push(['接触对', fmt(interfaces.length)]);
+      facts(counts, headline);
       counts.hidden = false;
       status.textContent = '';
       body.hidden = false;

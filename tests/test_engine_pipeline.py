@@ -180,8 +180,8 @@ def test_exact_auxiliary_instance_counts_and_coverage_are_preserved():
     assert interfaces['used'] == 2
     for interface in interfaces['interfaces']:
         members = {p['name']: p for p in spec['parts'] if p['name'] in interface['members']}
-        assert len(members) == 3
-        assert [p['operation'] for p in members.values()] == ['revolve', 'revolve', 'cylinder_row']
+        assert len(members) == 4
+        assert [p['operation'] for p in members.values()] == ['revolve', 'revolve', 'bolt_row', 'nut_row']
     assert next(p for p in spec['parts'] if p['name']=='frame_strut_front')['parameters']['count']==4
     for row in coverage['component_coverage']:
         if row['family'] in {'piping','flange','strut'}:
@@ -213,7 +213,7 @@ def test_each_proposed_component_is_linked_to_existing_geometry_or_explicitly_no
         assert row['exact_reconstruction_verified'] is False
     assert 'bearing' in coverage['unrepresented_visible_components']
     assert any(p['operation']=='pipe' for p in spec['parts'])
-    assert any(p['operation']=='cylinder_row' for p in spec['parts'])
+    assert {'nut_row','bolt_row'} <= {p['operation'] for p in spec['parts']}
 
 
 def test_observed_bearing_housing_uses_shaft_clearance_without_assigning_support():
@@ -250,11 +250,13 @@ def test_flange_members_and_fasteners_seat_as_distinct_breps():
     keep = {*interface['members'], interface['casing']}
     spec['parts'] = [p for p in spec['parts'] if p['name'] in keep]
     bodies = {part.name: part.shape for part in build_cad(spec)}
-    assert len(bodies) == 27
-    first, second, head_pattern = interface['members']
+    assert len(bodies) == 51
+    first, second, head_pattern, nut_pattern = interface['members']
+    nut = bodies[nut_pattern + '_000']
     casing, front, rear, head = [bodies[name] for name in [interface['casing'], first, second, head_pattern + '_000']]
     assert all(shape.isValid() and shape.Volume() > 0 for shape in bodies.values())
-    for one, two in ((casing, front), (casing, rear), (front, rear), (rear, head)):
+    for one, two in ((casing, front), (casing, rear), (front, rear), (rear, head), (head, nut), (front, nut)):
+        assert one.Shells()[0].intersect(two.Shells()[0]).Area() > 1e-5
         assert one.distance(two) < 1e-6
         assert one.intersect(two).Volume() == pytest.approx(0, abs=1e-5)
 
@@ -385,3 +387,19 @@ def test_short_cowl_side_view_ratios_are_evidence_only_when_unscaled(tmp_path):
     spec, measured = build_structure_concept(value, image_path=path)
     assert measured["preview_dimensions"] == value["dimensions_mm"]
     assert not any(row["parameter"] == "projected_outline" for row in measured["parameter_ledger"])
+
+
+def test_frame_and_external_line_attach_to_both_seats():
+    from make3d.cad import build_cad
+    from make3d.solid_connections import _partition
+    value = graph()
+    value['components'].append(component('struts','strut',count=[4,4],basis='annotation'))
+    spec, _ = build_structure_concept(value)
+    pairs = [('frame_strut_front_000','core_casing'), ('frame_strut_front_000','bypass_duct'),
+             ('external_pipe_1','external_pipe_1_front'), ('external_pipe_1_front','core_casing'),
+             ('external_pipe_1','external_pipe_1_aft'), ('external_pipe_1_aft','core_casing_turbine')]
+    keep = {name for pair in pairs for name in pair} | {'frame_strut_front'}
+    spec['parts'] = [p for p in spec['parts'] if p['name'] in keep]
+    areas = _partition(build_cad(spec))
+    for pair in pairs:
+        assert areas[tuple(sorted(pair))] > .001

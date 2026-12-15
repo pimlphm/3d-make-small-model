@@ -100,3 +100,50 @@ def test_turbo_blades_join_backplate_and_clear_adjacent_at_highest_count():
     assert first.intersect(solids["compressor_wheel"]).Volume() < 1e-5
     # The meridional trim must have removed stock on the discharge side.
     assert any(f.geomType()=="CYLINDER" for f in first.Faces())
+
+
+def _assert_seated(solids, part, support):
+    """A line or point touch and an interference fit must both fail."""
+    a, b = solids[part], solids[support]
+    assert a.distance(b) < 1e-5, (part, support)
+    assert abs(a.intersect(b).Volume()) < 1e-5, (part, support)
+    shared = a.Shells()[0].intersect(b.Shells()[0])
+    assert shared.Area() > 1e-4, (part, support)
+
+
+def test_steam_nozzle_and_blade_seats_have_finite_contact_area():
+    spec, _ = _model("steam_turbine", stages=2)
+    solids = {p.name: p.shape for p in build_cad(spec)}
+    for i in (1, 2):
+        stage = f"steam_{i:02d}"
+        shell = f"cylinder_{i:02d}"
+        nozzle, blade = stage+"_nozzles_000", stage+"_blades_000"
+        for part, support in [(nozzle, stage+"_diaphragm"), (nozzle, stage+"_carrier"),
+                              (stage+"_carrier", shell), (blade, stage+"_disk"),
+                              (stage+"_disk", "main_shaft")]:
+            _assert_seated(solids, part, support)
+        assert solids[blade].distance(solids[shell]) > 0
+        assert solids[blade].distance(solids[nozzle]) > 0
+        assert solids[stage+"_diaphragm"].distance(solids["main_shaft"]) > 0
+    for part, support in [("joint_01", "cylinder_01"), ("joint_01", "cylinder_02"),
+                          ("joint_01_studs_000", "joint_01"), ("joint_01_studs_000", "cylinder_02"),
+                          ("steam_inlet_branch", "steam_inlet_branch_flange"),
+                          ("exhaust_hood_branch", "exhaust_hood_branch_flange")]:
+        _assert_seated(solids, part, support)
+
+
+def test_turbocharger_conical_seats_and_sleeves_at_both_ends():
+    spec, _ = _model("turbocharger")
+    solids = {p.name: p.shape for p in build_cad(spec)}
+    for prefix, bearing in (("compressor_", "front_"), ("exhaust_", "rear_")):
+        for part, support in [("blade_01", "hub"), ("blade_01", "wheel"), ("hub", "wheel"),
+                              ("retainer", "hub"), ("wheel", "spacer"), ("port", "port_flange"),
+                              ("clamp", "back"), ("clamp_heads_000", "clamp"),
+                              ("clamp_heads_000", "back"), ("back", "scroll")]:
+            _assert_seated(solids, prefix+part, prefix+support)
+        _assert_seated(solids, prefix+"hub", "main_shaft")
+        _assert_seated(solids, prefix+"wheel", "main_shaft")
+        _assert_seated(solids, prefix+"spacer", bearing+"bearing_inner_race")
+        _assert_seated(solids, prefix+"back", "bearing_cartridge")
+        assert solids[prefix+"spacer"].distance(solids[prefix+"back"]) > 0
+        assert solids[prefix+"wheel"].distance(solids[prefix+"back"]) > 0

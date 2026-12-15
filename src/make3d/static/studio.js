@@ -5,7 +5,7 @@ let sketchSubmission = false;
 let workspaceVersion = 0;
 let displayModel = () => {};
 let clearViewer = () => {};
-let highlightModel = () => {};
+let highlightModel = () => {}, isolateJoint = () => {};
 let setTransientFrame = () => {};
 let conceptRecipe;
 import {rotorMotion} from './rotor-motion.js';
@@ -285,8 +285,9 @@ async function showResult(result, jobId, version) {
     machineInspectorModule.then(async ({mountMachineInspector}) => {
       if (workspaceVersion !== version) return;
       machineInspector ??= mountMachineInspector($('machine-inspector'), {
-        onHighlight: names => {
+        onHighlight: (names, isolate = false) => {
           selectedParts = names;
+          isolateJoint(isolate ? names : []);
           highlightModel(names, true);
         }
       });
@@ -601,7 +602,7 @@ async function initViewer() {
   grid.visible = false;
   grid.material.transparent = true; grid.material.opacity = .3;
   let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1, axialViewSign=1;
-  let responseOverlay, lastResponseFrame, rotor;
+  let responseOverlay, lastResponseFrame, rotor, isolated = false, jointFocus = false;
   $('motion-play').addEventListener('playback', e=>{rotor?.playback(e.detail); invalidate();});
   $('motion-play').onclick=()=> document.querySelector('.tv-play')?.click();
   let needsFrame = true;
@@ -612,7 +613,7 @@ async function initViewer() {
   const applyCutaway = () => {
     invalidate();
     for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
-      mat.clippingPlanes = $('cutaway').checked && entry.shell ? (view === 'side' ? [clips[1]] : clips) : [];
+      mat.clippingPlanes = $('cutaway').checked && (entry.shell || isolated) ? (view === 'side' ? [clips[1]] : clips) : [];
       mat.clipIntersection = view !== 'side'; mat.clipShadows = true; mat.needsUpdate = true;
     }
   };
@@ -621,14 +622,30 @@ async function initViewer() {
     if (!root) return;
     root.updateMatrixWorld(true); fitPoints = [];
     for (const {mesh} of meshEntries) {
+      if (!mesh.visible) continue;
       const vertices = mesh.geometry.getAttribute('position');
       const stride = Math.max(1,Math.floor(vertices.count/700));
       for (let i = 0; i < vertices.count; i += stride) {
         fitPoints.push(new THREE.Vector3().fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld));
       }
     }
-    const bounds = new THREE.Box3().setFromObject(root);
-    bounds.getCenter(center);
+    let bounds = isolated ? new THREE.Box3().setFromPoints(fitPoints) : new THREE.Box3().setFromObject(root);
+    if (isolated && jointFocus) {
+      // Fit around the common envelope of the two seats. For a long tie rod
+      // this shows the nut and its end of the rod, instead of the entire shaft.
+      const boxes = meshEntries.filter(e=>e.mesh.visible).map(e=>new THREE.Box3().setFromObject(e.mesh));
+      const land = boxes[0].clone().expandByScalar(size*1e-5).intersect(boxes[1]);
+      const extent = land.getSize(new THREE.Vector3()).length();
+      if (extent > 0 && extent < bounds.getSize(new THREE.Vector3()).length() * .55) {
+        bounds = land.expandByScalar(extent*.31);
+        fitPoints = [];
+        for (const x of [bounds.min.x,bounds.max.x]) for (const y of [bounds.min.y,bounds.max.y])
+          for (const z of [bounds.min.z,bounds.max.z]) fitPoints.push(new THREE.Vector3(x,y,z));
+      }
+    }
+    const target = bounds.getCenter(new THREE.Vector3());
+    const span = bounds.getSize(new THREE.Vector3()).length();
+    clips[0].constant = target.y; clips[1].constant = target.z;
     camera = ['side','front'].includes(view) ? orthographic : perspective;
     controls.object = camera;
     const direction = (view === 'side' ? new THREE.Vector3(0,0,1)
@@ -640,7 +657,7 @@ async function initViewer() {
     let distance = 0;
     let halfWidth = 0, halfHeight = 0;
     for (const worldPoint of fitPoints) {
-      const point = worldPoint.clone().sub(center), depth = point.dot(direction);
+      const point = worldPoint.clone().sub(target), depth = point.dot(direction);
       distance = Math.max(distance,Math.abs(point.dot(right))/tanX+depth,Math.abs(point.dot(up))/tanY+depth);
       halfWidth = Math.max(halfWidth,Math.abs(point.dot(right)));
       halfHeight = Math.max(halfHeight,Math.abs(point.dot(up)));
@@ -648,11 +665,33 @@ async function initViewer() {
     const half = Math.max(halfHeight,halfWidth/aspect)*1.16;
     orthographic.left = -half*aspect; orthographic.right = half*aspect;
     orthographic.top = half; orthographic.bottom = -half; orthographic.zoom = 1;
-    camera.position.copy(center).addScaledVector(direction,distance*1.12);
+    camera.position.copy(target).addScaledVector(direction,distance*1.12);
     camera.near = Math.max(size / 5000, .0001); camera.far = size * 100; camera.updateProjectionMatrix();
-    controls.target.copy(center); controls.minDistance = size * .05; controls.maxDistance = size * 12; controls.update();
+    controls.target.copy(target); controls.minDistance = span * .05; controls.maxDistance = size * 12; controls.update();
   };
-  $('fit').onclick = fit;
+  isolateJoint = names => {
+    if (!root || (!isolated && !names.length)) return;
+    const visible = meshEntries.filter(e => e.names.some(n => names.includes(n)));
+    isolated = names.length === 2 && visible.length === 2;
+    for (const e of meshEntries) e.mesh.visible = !isolated || visible.includes(e);
+    jointFocus = isolated;
+    $('restore-assembly').hidden = !isolated;
+    grid.visible = !isolated;
+    if (responseOverlay) responseOverlay.group.visible = !isolated;
+    if (isolated) {
+      $('explode').value = 0;
+      $('explode').oninput();
+      rotor?.reset();
+      $('view-exterior').click();
+      host.scrollIntoView({block:'center'});
+    } else {
+      if (lastResponseFrame) setTransientFrame(lastResponseFrame);
+      applyCutaway(); fit();
+    }
+    invalidate();
+  };
+  $('restore-assembly').onclick = () => isolateJoint([]);
+  $('fit').onclick = () => { jointFocus = false; fit(); };
   $('cutaway').onchange = applyCutaway;
   for (const preset of ['exterior','section','side','front']) $('view-'+preset).onclick = () => {
     view = preset; $('cutaway').checked = ['section','side'].includes(view);
@@ -732,7 +771,8 @@ async function initViewer() {
     }
     const {nodes, factor, segments, markers, probe} = responseOverlay;
     const scale = factor * 1e-6;
-    if (!$('explode').valueAsNumber) rotor?.apply(frame,scale);
+    responseOverlay.group.visible = !isolated;
+    if (!isolated && !$('explode').valueAsNumber) rotor?.apply(frame,scale);
     const write = (buffer, target, source) => {
       const [x,y,z] = nodes[source];
       buffer.setXYZ(target, x + frame.x_um[source] * scale, y + frame.y_um[source] * scale, z);
@@ -759,7 +799,7 @@ async function initViewer() {
     setTransientFrame(null);
     rotor?.dispose();
     if (root) disposeModel(root);
-    root = undefined; rotor=undefined;
+    root = undefined; rotor=undefined; isolated=false; $('restore-assembly').hidden = true;
     meshEntries = []; fitPoints = [];
     grid.visible = false; controls.enabled = false;
     $('explode').value = 0; $('cutaway').checked = false;
@@ -769,6 +809,7 @@ async function initViewer() {
     const gltf = await new GLTFLoader().loadAsync(url);
     if (version !== modelVersion) { disposeModel(gltf.scene); return; }
     if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
+    isolated=false; $('restore-assembly').hidden = true;
     root = gltf.scene;
     // CAD coordinates have a longitudinal Z axis; show this axis horizontally in the workspace.
     axialViewSign=['radial_impeller','flange_disk','spur_gear'].includes(spec?.name) ? -1 : 1;
@@ -794,7 +835,7 @@ async function initViewer() {
       const hierarchyName = names.join(' ');
       const shell = /casing|housing|volute|stator_frame|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|bypass_nozzle|cover|_scroll|crossflow_guide|cylinder_\d\d|joint_\d\d|_chest|exhaust_hood|bellmouth|compressor_neck|exhaust_neck/i.test(hierarchyName);
       // Weld triangulation duplicates before averaging render normals; CAD files retain their exact faces.
-      if (/shaft|disk|disc|_hub|_inner_race|_outer_race/i.test(hierarchyName)) {
+      if (/shaft|disk|disc|_hub|_inner_race|_outer_race|rollers|flange|bolt|nut|bush|coupling_pin|washer|stud|collar|sleeve|clamp|_key|pedestal|_spoke/i.test(hierarchyName)) {
         const oldGeometry = obj.geometry;
         obj.geometry=toCreasedNormals(oldGeometry,Math.PI/5);
         if (obj.geometry!==oldGeometry) oldGeometry.dispose();

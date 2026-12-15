@@ -41,14 +41,31 @@ def shaft_layouts(receipt, shafts, density):
     for p in shafts:
         z = p["position"][2]
         centers[p["name"]] = (z, z+p["parameters"]["height"])
+    beam_members = {}
+    for shaft in shafts:
+        members = shaft.get("beam_members", [])
+        if not members:
+            continue
+        name = shaft["name"]
+        pieces = [s for s in bom["parts"] if s["group"] in members]
+        if sorted(s["group"] for s in pieces) != sorted(members):
+            raise ValueError("未找到全部对接轴或带键槽轴。")
+        params = shaft["parameters"]
+        volume = np.pi * params["radius"]**2 * params["height"]
+        ratio = sum(s["volume_mm3"] for s in pieces) / volume
+        if not 0 < ratio <= 1 + 1e-6:
+            raise ValueError("等效轴质量校核失败。")
+        layouts[name]["beam_mass_ratio"] = ratio
+        beam_members.update(dict.fromkeys(members, name))
     scene = None
     for solid in bom["parts"]:
         name = solid["group"]
         obj = spec[name]
         row = {"name": solid["name"], "group": name}
         audit["solids"].append(row)
-        if name in layouts:
-            row.update(role="rotating", shaft=name, method="distributed-beam", evidence="shaft-spec")
+        if name in layouts or name in beam_members:
+            row.update(role="rotating", shaft=beam_members.get(name, name), method="distributed-beam",
+                       evidence="keyed-shaft-volume" if name in beam_members else "shaft-spec")
             audit["included_count"] += 1
             continue
         role = roles.get(name)

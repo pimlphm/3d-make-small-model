@@ -48,7 +48,7 @@ def _shows_long_nacelle(graph):
 
 
 def _flange_interface(number, z, casing, length, radius, part):
-    """Two seated annular members and independent visible fastener heads."""
+    """Two seated annular members and coaxial through fasteners."""
     profile = casing["parameters"]["profile"]
     middle = len(profile) // 2
     on_cowl = casing["name"] in {"outer_casing", "bypass_duct", "bypass_nozzle"}
@@ -60,19 +60,66 @@ def _flange_interface(number, z, casing, length, radius, part):
     edge = min(seat_radii) - width if on_cowl else max(seat_radii) + width
     if edge <= 0 or half_width < .01:
         raise ValueError("The flange needs a positive annular seat within its casing section")
+    from .rotating_machines import _bores
     name = f"flange_{number}"
+    orbit = edge + width/2 if on_cowl else edge - width/2
+    shank = .0048*radius
+    pattern = {"orbit_radius":orbit, "radius":shank, "count":24}
     for suffix, left, right, color in (
             ("", start, z, (.44, .49, .54, 1)), ("_mate", z, end, (.51, .54, .57, 1))):
         seat = [[r, axial] for axial, r in _profile_interval(surface, left, right)]
         outline = [*seat, [edge, right], [edge, left]]
-        part(name + suffix, "revolve", {"profile": outline, "angle": 360}, color=color)
-    orbit = edge + width/2 if on_cowl else edge - width/2
-    part(name + "_fasteners", "cylinder_row", {
-        "radius": radius*.009, "height": max(.02, length*.0025), "orbit_radius": orbit, "count": 24,
-    }, [0, 0, end], (.68, .71, .74, 1))
-    return {"members": [name, name + "_mate", name + "_fasteners"], "casing": casing["name"],
+        ring = part(name + suffix, "revolve", {"profile": outline, "angle": 360}, color=color)
+        ring["cuts"] = [_bores(orbit, 1.12*shank, left-.1*half_width, 1.2*half_width, 24)]
+    part(name+"_fasteners", "bolt_row", {**pattern, "grip":end-start}, [0,0,end], (.68,.71,.74,1))
+    part(name+"_nuts", "nut_row", pattern, [0,0,start], (.38,.41,.43,1))
+    return {"members": [name, name + "_mate", name + "_fasteners", name + "_nuts"], "casing": casing["name"],
             "plane_z_mm": z, "seating": "inside-cowl" if on_cowl else "outside-core",
-            "evidence": "procedural annular mate and visible patterned heads"}
+            "evidence": "paired drilled flanges with through bolts and nuts, nominal thread envelopes"}
+
+
+def _surface(casing, inside=False):
+    points = casing["parameters"]["profile"]
+    mid = len(points)//2
+    return sorted((z,r) for r,z in (points[mid:] if inside else points[:mid]))
+
+
+def _trim_frame(parts, radius):
+    """Cut both ends against the actual two polyconic walls, including local taper."""
+    by_name = {p["name"]:p for p in parts}
+    strut = by_name.get("frame_strut_front")
+    if not strut:
+        return
+    p = strut["parameters"]
+    z = strut["position"][2]
+    reach = .61*max(p["root_chord"],p["tip_chord"])
+    strut["cuts"] = []
+    for casing, outside in (("core_casing",False), ("bypass_duct",True)):
+        rail = _surface(by_name[casing], inside=outside)
+        seat = _profile_interval(rail, z-reach, z+reach)
+        if outside:
+            p["tip_radius"] = max(r for _,r in seat)+.018*radius
+            back = 1.09*radius
+        else:
+            p["root_radius"] = min(r for _,r in seat)-.018*radius
+            back = 0
+        profile = [[r,x-z] for x,r in seat]+[[back,reach],[back,-reach]]
+        strut["cuts"].append({"operation":"revolve","parameters":{"angle":360,"profile":profile},
+                              "position":[0,0,0],"rotation":[0,0,0]})
+
+
+def _pipe_seat(part, casing, name, angle, z, length, radius):
+    """A short sector follows the casing surface. The pipe terminates on its outer land."""
+    from .rotating_machines import _cylinder_cut
+    rail = _surface(casing)
+    half = min(.022*length, .65*(z-rail[0][0]), .65*(rail[-1][0]-z))
+    if half <= .001:
+        raise ValueError("Pipe boss lies beyond the casing.")
+    seat = _profile_interval(rail, z-half, z+half)
+    top = max(r for _,r in seat)+.03*radius
+    profile = [[r,x] for x,r in seat]+[[top,z+half],[top,z-half]]
+    part(name, "revolve", {"angle":9, "profile":profile}, rotation=[0,0,angle-4.5], color=(.36,.42,.49,1))
+    return top, _cylinder_cut(top, 2*half, (0,0,z-half))
 
 
 def _bearing_housings(groups, parts, part):
@@ -445,23 +492,35 @@ def build_structure_concept(graph, *, image_path=None):
         angles=[90] if pipe_count==1 else [30+125*i/(pipe_count-1) for i in range(pipe_count)]
         for i,angle in enumerate(angles):
             a=math.radians(angle)
-            zs=[.31,.37,.45,.54,.62,.69,.78]
-            path=[]
+            name = f'external_pipe_{i+1}'
+            path, cuts = [], []
+            zs = [.333,.37,.45,.54,.62,.69,.78]
+            tube = min(radius*(.009 if i%2 else .012), .006*length)
             for j,z in enumerate(zs):
-                r=radius*(_at(core,z)+.10+.035*math.sin(j*math.pi/(len(zs)-1)))
-                aa=a+.055*math.sin(j*1.2)
+                if j in (0,len(zs)-1):
+                    case = "core_casing" if not j else "core_casing_turbine"
+                    shell = next(p for p in parts if p["name"] == case)
+                    top, cutter = _pipe_seat(part, shell, name+("_front" if not j else "_aft"),
+                                             angle, z*length, length, radius)
+                    cuts.append(cutter)
+                    r, aa = top-1.2*tube, a
+                else:
+                    r = radius*(_at(core,z)+.13+.035*math.sin(j*math.pi/(len(zs)-1)))
+                    aa = a+.035*math.sin(j*1.2)
                 path.append([r*math.cos(aa),r*math.sin(aa),length*z])
-            part(f'external_pipe_{i+1}','pipe',{'path':path,'radius':radius*(.009 if i%2 else .012)},color=(.56,.59,.60,1))
+            line = part(name,'pipe',{'path':path,'radius':tube},color=(.56,.59,.60,1))
+            line["cuts"] = cuts
     if outline:
         _fit_cutaway_rotors(parts, length, radius)
         spec['assumptions'].insert(0, 'Projected silhouette informs nominal cowl, compressor waist and exhaust proportions. Hidden dimensions and perspective corrections remain assumptions.')
+    _trim_frame(parts, radius)
     spec['assumptions']=(spec['assumptions'][:23]+[
         'Engine structure skill pipeline: image evidence groups and geometry coverage are linked separately; no matching score establishes actual hidden geometry.',
         'Fan/core profiles, stage midpoints, blade shapes, vane counts, wall thickness, fastener counts and routed pipe paths are procedural concept parameters.',
         'Image rectangles and oblique axial intervals are not measured CAD coordinates. No silhouette IoU from a previous orthographic sketch applies here.',
         'Unscaled input uses nominal interchange coordinates (L=1000); numerical millimetres are not real-world dimensions until scale is supplied.' if not scale_verified else 'Dimensions read by the model still require independent drawing verification.',
         'Illustrative coaxial shaft tubes do not certify spool connectivity, bearing support or rotor/stator clearances.',
-        'Annular flange mates seat on their casing profile. Separate patterned solid heads represent visible fasteners; shanks, threaded holes and preload are outside this concept.',
+        'Annular flange mates seat on their casing profile. Through bolts and nuts use nominal shanks. Pipe seats represent attachments, not internal passages. Thread profiles and preload are not resolved.',
         'No exact reproduction, assembly interference, performance, CFD, manufacturing or learned weight update is claimed.'])
     spec=validate_cad(spec)
     coverage=[]

@@ -109,3 +109,11 @@
   .mi-facts { grid-template-columns: 1fr; }
   .mi-parts td:last-child, .mi-parts th:last-child { display: none; }
 }
+
+.mi-joints { margin: 7px 0; font-size: 12px; }
+.mi-joints summary { cursor:pointer; color: var(--accent); font-weight: 600; }
+.mi-joints > div { max-height: 140px; overflow:auto; padding: 3px 0; }
+.mi-joints button { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px; justify-content:space-between; width:100%; text-align:left; color:inherit; background:transparent; border:0; padding:5px 3px; }
+.mi-joints button span { font:11px ui-monospace,monospace; overflow-wrap:anywhere; }
+.mi-joints button strong { color:var(--accent); font-size:11px; font-variant-numeric:tabular-nums; }
+.mi-joints button:hover { background:#e6f2ec; }

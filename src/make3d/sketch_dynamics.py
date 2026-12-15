@@ -68,6 +68,9 @@ def _shaft(shaft, intervals, layout=None):
     nodes[:,2] = zs
     elements = np.column_stack([np.arange(len(zs)-1), np.arange(1,len(zs))])
     young, nu, rho = MATERIAL["young_modulus_pa"], MATERIAL["poisson_ratio"], MATERIAL["density_kg_m3"]
+    # The equivalent shaft keeps the nominal bending section. Calibrate
+    # beam inertia to the actual material left after keyways and end gaps.
+    rho *= layout.get("beam_mass_ratio", 1.)
     disk_matrix, jp, jd, lumps = disk_matrices(zs, layout["disks"])
     mass = disk_matrix.copy()
     stiffness = np.zeros_like(mass)
@@ -248,6 +251,15 @@ def build_sketch_dynamics(receipt, output, *, job_folder=None):
     assumptions = ["尺寸取自当前生成的概念 CAD（mm 转 m），图像未确认的尺寸沿用概念 CAD 假设。",
                    "材料统一采用概念钢材：E=206 GPa、ρ=7850 kg/m³、ν=0.30。",
                    "计算零转速下的线性无阻尼模态；模型采用 M、K，C 与转速耦合项取零。"]
+    family = (receipt.get("machine") or {}).get("family")
+    if shaft_workflow and not shafts and family in {"flywheel", "v_belt_pulley", "pin_coupling"}:
+        from .transmission import keyed_beam
+        beam = keyed_beam(parts, family)
+        if beam:
+            shafts = [beam]
+            assumptions.append("平键按旋转附件计，轴采用公称截面刚度，按开槽后的实体体积均布轴质量。")
+            if len(beam["beam_members"]) > 1:
+                assumptions.append("两根对接轴按等效连续梁连接，间隙不增加总质量，未求解弹性套柔度和扭振。")
     if shaft_workflow and shafts:
         model_type, dof_order = "shaft-beam", ["x_m", "slope_x_rad", "y_m", "slope_y_rad"]
         from .rotor_assembly import shaft_layouts

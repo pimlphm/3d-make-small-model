@@ -2,9 +2,14 @@
 
 import math
 
-from .cad import airfoil_section_coordinates
 from .rotating_machines import (_BEARING, _BLADE, _HOT, _ROTOR, _SHELL, _STATIONARY,
                                 _curved_vane, _cylinder_cut, _seated_airfoil)
+
+
+def _bolt_circle(orbit, radius, count, z0, z1):
+    """Bores in a part's local XY frame, aligned with its fastener array."""
+    return [{"operation": "cylinder_row", "parameters": {"orbit_radius": orbit, "radius": radius,
+             "count": count, "height": z1-z0}, "position": [0, 0, z0], "rotation": [0, 0, 0]}]
 
 
 def _side_port(layout, name, label, wall, station, bore, reach, *, offset=0, angle=0):
@@ -25,7 +30,8 @@ def _side_port(layout, name, label, wall, station, bore, reach, *, offset=0, ang
     layout.tube(name, label, outer, bore, station, reach-foot, _STATIONARY,
                 x=x, y=y, rotation=rotation, cuts=[saddle])
     layout.tube(name+"_flange", label+"法兰", outer+.055*r, bore, station, .05*r, _STATIONARY,
-                x=reach*c-offset*s, y=reach*s+offset*c, rotation=rotation)
+                x=reach*c-offset*s, y=reach*s+offset*c, rotation=rotation,
+                cuts=_bolt_circle(outer+.028*r, .010*r, 8, -.01*r, .06*r))
     return _cylinder_cut(bore, reach, (x, y, station), rotation)
 
 
@@ -39,15 +45,18 @@ def _steam_stage(layout, index, start, pitch, inner, fraction):
     count = 26-round(6*fraction)
     width = min(.29*pitch, .124*r)
     guide_z, runner_z = start+.24*pitch, start+.708*pitch
-    # Match the nozzle vane's tip envelope to the cylindrical diaphragm.
-    guide = {"root_radius": seat, "tip_radius": inner, "root_chord": width, "tip_chord": .85*width,
-             "stagger_root_deg": 34, "stagger_tip_deg": 41, "thickness_ratio": .105, "camber_ratio": .092,
-             "lean": 0, "sweep": 0, "count": count+3}
-    up, low = airfoil_section_coordinates(guide, 1.)
-    xmax = max(abs(x) for x, _, _ in up+low)
-    guide["tip_radius"] = math.sqrt(inner**2-xmax**2)
+    # Trim *both* ends to cylinders: a planar cap touches a curved seat
+    # along a line at best. The insert is registered in a circumferential land.
+    mount = inner-.013*r
+    guide, cuts = _seated_airfoil(seat, mount+.012*r, width, .85*width,
+                                  (34, 41), 0, 0, count+3, camber=.092, thickness=.105)
+    cuts.append({"operation": "tube", "parameters": {"inner_radius": mount,
+                 "outer_radius": inner+.02*r, "height": 2*width},
+                 "position": [0, 0, -width], "rotation": [0, 0, 0]})
     layout.add(prefix+"_nozzles", title+"喷嘴静叶", "airfoil_blade_row", guide, guide_z,
-               _STATIONARY, rotation=(0, 0, 180/(count+3)))
+               _STATIONARY, rotation=(0, 0, 180/(count+3)), cuts=cuts)
+    layout.tube(prefix+"_carrier", title+"喷嘴外环", inner, mount,
+                guide_z-.5*width, width, _STATIONARY)
     layout.tube(prefix+"_diaphragm", title+"隔板内环", seat, s+.033*r,
                 guide_z-.48*width, .96*width, _STATIONARY)
     # A relieved web and a thicker rim. All rotating wheels seat on the shaft.
@@ -94,6 +103,7 @@ def steam_turbine(layout, counts):
         layout.tube(name+"_chest", label+"室", rad*r, (rad-.079)*r, start*length,
                     (stop-start)*length, _SHELL, cuts=[cut])
     pitch = .59*length/stages
+    tapped = []
     for i in range(stages):
         fraction = i/max(stages-1, 1)
         start = .205*length+i*pitch
@@ -101,14 +111,28 @@ def steam_turbine(layout, counts):
         inner = (.601+.32*fraction)*r
         wall = .079*r
         outlet = (.601+.32*(i+1)/max(1, stages-1))*r if i+1<stages else .921*r
-        layout.tube(f"cylinder_{i+1:02d}", f"第 {i+1} 级汽缸", inner+wall, inner, start, pitch, _SHELL)
-        if outlet > inner:
-            layout.tube(f"joint_{i+1:02d}", "汽缸台阶法兰", outlet+wall, inner+wall,
+        layout.tube(f"cylinder_{i+1:02d}", f"第 {i+1} 级汽缸", inner+wall, inner, start, pitch, _SHELL,
+                    cuts=tapped)
+        if outlet > inner and stages == 1:
+            # The sole expansion meets the exhaust chest instead of a
+            # second cylinder. Keep a continuous, unbolted weld land here.
+            layout.tube("joint_01", "排汽室过渡法兰", outlet+wall, inner+wall,
                         start+.92*pitch, .08*pitch, _STATIONARY)
-            layout.add(f"joint_{i+1:02d}_studs", "级间法兰螺柱头", "cylinder_row",
-                       {"radius": min(.016*r, .25*(outlet-inner)), "height": .021*r,
-                        "orbit_radius": (outlet+inner)*.5+wall, "count": 16},
-                       start+.92*pitch-.021*r, _BEARING)
+        elif outlet > inner:
+            # Use the common radial footprint of both flanges. The stud
+            # passes through the clearance hole into a blind receiving seat.
+            land = min(wall, outlet-inner)
+            orbit = outlet+wall-.5*land
+            size = .14*land
+            depth = 2.2*size
+            z = start+.92*pitch
+            key = f"joint_{i+1:02d}"
+            tapped = _bolt_circle(orbit, size, 8, -.01*pitch, depth)
+            layout.tube(key, "汽缸台阶法兰", outlet+wall, inner+wall, z, .08*pitch,
+                        _STATIONARY, cuts=_bolt_circle(orbit, 1.12*size, 8, -.01*pitch, .09*pitch))
+            layout.add(key+"_studs", "级间法兰螺栓", "bolt_row",
+                       {"radius": size, "grip": .08*pitch, "orbit_radius": orbit, "count": 8},
+                       z, _BEARING, rotation=(180, 0, 0))
         _steam_stage(layout, i, start, pitch, inner, fraction)
     return ["蒸汽沿单轴逐级通过喷嘴和动叶，级数按动叶列计，排汽侧通流高度递增。",
             "进排汽接管、轴封、轮盘、级间间隙和叶片扭角为概念布置，未计算热膨胀和蒸汽状态。"]
@@ -143,11 +167,21 @@ def _scroll(layout, prefix, title, hot):
     lip = wall-shoulder
     layout.tube(prefix+"_cover", title+"导流端盖", lip, eye, (.938 if hot else .048)*length,
                 .014*length, color)
-    layout.tube(prefix+"_back", title+"隔热背板", lip, layout.shaft+.027*r,
-                (.675 if hot else .293)*length, .032*length, _STATIONARY)
-    layout.add(prefix+"_clamp_heads", title+"背板紧固件", "cylinder_row",
-               {"orbit_radius": .78*r, "radius": .032*r, "height": .042*r, "count": 10},
-               .675*length-.042*r if hot else .325*length, _BEARING)
+    # Through bores in the retaining ring register with blind sockets in
+    # the thick backplate. Both wheels face away from the cartridge.
+    foot = (.675 if hot else .325)*length
+    face = foot if hot else foot-.032*length
+    orbit, screw = .78*r, .017*r
+    depth, ring = 2.2*screw, .016*length
+    bottom = -.001*length if hot else .032*length-depth
+    top = depth if hot else .033*length
+    layout.tube(prefix+"_back", title+"隔热背板", lip, layout.shaft+.027*r, face, .032*length,
+                _STATIONARY, cuts=_bolt_circle(orbit, screw, 10, bottom, top))
+    layout.tube(prefix+"_clamp", title+"背板压环", .84*r, .714*r, foot-ring if hot else foot,
+                ring, _STATIONARY, cuts=_bolt_circle(orbit, 1.12*screw, 10, -.1*ring, 1.1*ring))
+    layout.add(prefix+"_clamp_heads", title+"背板压环螺栓", "bolt_row",
+               {"orbit_radius": orbit, "radius": screw, "grip": ring, "count": 10},
+               foot-ring if hot else foot+ring, _BEARING, rotation=(180 if hot else 0, 0, 0))
 
 
 def _turbo_wheel(layout, prefix, title, hot, n):
@@ -173,12 +207,26 @@ def _turbo_wheel(layout, prefix, title, hot, n):
     # Each vane has an independent B-rep. Cutter axis is tangent to the wheel
     # at the shroud; the inlet is taller than the radial discharge edge.
     turn = .41 if hot else .749
-    sweep = _curved_vane(root, tip, turn, turn, .023*r if hot else .017*r)
+    # Give the curved vane excess stock inboard. Trim with the same cone
+    # as the hub so the root follows the hub along its full axial length.
+    hub_a, hub_b = root*.947, root-.006*r
+    sweep = _curved_vane(hub_a-.009*r, tip, turn, turn, .023*r if hot else .017*r)
+    margin = .01*(hub_b-hub_a)
+    root_cut = {"operation": "cone", "parameters": {"radius_bottom": hub_a-margin,
+                "radius_top": hub_b+margin, "height": 1.02*span},
+                "position": [0, 0, -.01*span], "rotation": [0, 0, 0]}
     trim = _cylinder_cut(.363*r, 2*r, (.741*r, -r, -.151*r), (-90, 0, 0))
     for i in range(n):
         layout.add(f"{prefix}_blade_{i+1:02d}", f"{title}弯叶 {i+1}", "extrude",
                    {"polygon": sweep, "height": span}, station(stop-span), _HOT if hot else _BLADE,
-                   cuts=[trim], rotation=(tilt, 0, 360*i/n), rotating=True)
+                   cuts=[root_cut, trim], rotation=(tilt, 0, 360*i/n), rotating=True)
+    # Axially retain the hub and connect the backplate to the bearing's
+    # rotating inner race. The sleeve clears the stationary backplate.
+    layout.tube(prefix+"_retainer", title+"轴端压圈", shaft+.022*r, shaft, station(.012*length),
+                .023*length, _BEARING, rotating=True, rotation=rotation)
+    layout.tube(prefix+"_spacer", title+"内圈定位套", shaft+.017*r, shaft, station(stop+disk_width),
+                .089*length, _BEARING, rotating=True, rotation=rotation)
+    layout.clearance[prefix+"_spacer_to_back"] = .010*r
     layout.clearance[prefix+"_wheel_back_axial"] = (.293-.253-.022)*length
     layout.clearance[prefix+"_tip_to_scroll_radial"] = ((.94 if hot else 1.)-.149)*r-tip-.009*r
 

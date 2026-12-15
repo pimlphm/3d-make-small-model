@@ -10,25 +10,43 @@
 
 清空只重置视图，已完成的任务保留在所选输出目录。模型、工程图和仿真共享同一任务的几何和部件清单。
 
-## 七种新增装配
+## 机型库
 
-下表为 v0.4.0 默认机型库实跑结果。每个模型均完成 STEP 实体回读、33 节点等效轴系建模、非平衡响应和启停时程计算。表中转速仅为示例扫速的上界，不能作为设备的额定转速或安全限值。
+下表为 v0.4.1 默认机型库实跑结果。每个模型均完成 STEP 实体回读、33 节点等效轴系建模、非平衡响应和启停时程计算。表中转速仅为示例扫速的上界，不能作为设备的额定转速或安全限值。
 
 | 机型 | 可核对的构型 | 实体数 | 示例转速上界 / rpm |
 | --- | --- | ---: | ---: |
-| [蒸汽轮机](machines/steam_turbine.png) | 4 级动静叶、隔板、汽缸、进排汽腔、级间法兰 | 274 | 3,000 |
-| [涡轮增压器](machines/turbocharger.png) | 共轴冷热端，8 片压气叶片和 11 片热端叶片，双蜗壳及中间轴承 | 68 | 60,000 |
-| [离心鼓风机](machines/centrifugal_blower.png) | 12 片后弯叶片、进风口、蜗壳、矩形出口 | 30 | 2,900 |
-| [贯流风机](machines/crossflow_fan.png) | 长筒叶轮、两段各 30 片的叶笼、中环与稳流器 | 74 | 1,200 |
-| [V 带轮](machines/v_belt_pulley.png) | 3 道 V 槽、轮缘、轮腹、轮毂和轴承 | 8 | 1,800 |
-| [辐条飞轮](machines/flywheel.png) | 6 根弧形轮辐、厚轮缘、轮毂和主轴 | 13 | 1,500 |
-| [弹性柱销联轴器](machines/pin_coupling.png) | 两个半联轴器、6 组柱销与弹性套、等效轴 | 31 | 1,500 |
+| [蒸汽轮机](machines/steam_turbine.png) | 4 级动静叶、隔板、汽缸、进排汽腔、级间法兰 | 278 | 3,000 |
+| [涡轮增压器](machines/turbocharger.png) | 共轴冷热端，8 片压气叶片和 11 片热端叶片，双蜗壳及中间轴承 | 98 | 60,000 |
+| [离心鼓风机](machines/centrifugal_blower.png) | 12 片后弯叶片、进风口、蜗壳、矩形出口 | 78 | 2,900 |
+| [贯流风机](machines/crossflow_fan.png) | 长筒叶轮、两段各 30 片的叶笼、中环与稳流器 | 127 | 1,200 |
+| [V 带轮](machines/v_belt_pulley.png) | 3 道 V 槽、轮缘、轮腹、轮毂和轴承 | 42 | 1,800 |
+| [辐条飞轮](machines/flywheel.png) | 6 根弧形轮辐、厚轮缘、轮毂和主轴 | 47 | 1,500 |
+| [弹性柱销联轴器](machines/pin_coupling.png) | 两个半联轴器、6 组柱销与弹性套、两根带键槽轴 | 65 | 1,500 |
 
 ![蒸汽轮机剖视](machines/steam_turbine.png)
 
 ![增压器剖视](machines/turbocharger.png)
 
 原有工业燃气轮机、离心泵、离心压缩机、电动机、轴流风机也能从机型库直接创建。涡扇发动机、独立叶排、阶梯轴、轴盘转子、正视叶轮、齿轮及法兰另有专用工作流。
+
+## 连接复核
+
+v0.4.1 的 12 套默认样机共计 1,301 个 STEP 实体。除上表外，还有[工业燃气轮机](machines/industrial_gas_turbine.png)（286）、[离心泵](machines/centrifugal_pump.png)（76）、[离心压缩机](machines/centrifugal_compressor.png)（83）、[电动机](machines/electric_motor.png)（69）及[轴流风机](machines/axial_fan.png)（52）。重新生成样机即可使用下面的功能，旧任务保留原始几何。
+
+1. 进入“零件”，选中零件组。对于阵列，请继续点击其中一个独立实体。
+2. 展开“查看连接”。固定连接列出贴合面积，滚子与滚道列出名义接触线长度。选择相邻零件，视图只保留这两个实体并对准接口。可以旋转、剖视或点“适应”查看两件全貌。
+3. 点击“返回总装”。下载 STEP 后仍可单独选择螺母、螺栓、柱销、弹性套、平键等实体。
+
+![电机贯穿螺栓和螺母的局部视图](machines/electric_motor-detail.png)
+
+![柱销与弹性套的局部视图](machines/pin_coupling-detail.png)
+
+**检查方法**　装配导出时在几何副本上进行 [OpenCascade 布尔分割](https://dev.opencascade.org/doc/refman/html/class_b_o_p_algo___builder.html)，按共享面建立连接关系。检查转子组和静止组各自连通，识别重叠体积。单点或单边接触不会作为刚性连接。连续回转座面上的等分叶排按首片核算接口，校验各片中心和相邻片间隙，报告标记为 coaxial_pattern。每台样机两组共 24 个滚子各按内外两处名义线接触核对，按安装位置显示，未模拟滚子自转和保持架运动。
+
+[发布页](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.4.1) 的 CAD 样例包含 12 个机型目录，每套提供 STEP、GLB、总图、轴向断面及代表零件图。contacts.json 给出导出前的配对依据。根目录 STEP连接抽查.csv 记录回读后的每机 6 对关键贴合面，72 对均有正面积且无相交体积。抽查不涵盖全部接口和滚动线接触。
+
+**适用范围**　检查针对机型库装配在当前姿态的几何。螺纹用公称圆柱包络，未求解螺牙、预紧、摩擦、接触压力或动态变形。轴承和支承仍是装配示意，轴向定位与载荷需另行复核，可参考 [SKF 的轴承套圈定位资料](https://www.skf.com/group/products/super-precision-bearings/principles/bearing-selection-process/bearing-interfaces/axial-location-of-bearing-rings)。独立的涡扇透视草图流程也改进了法兰穿孔、螺栓螺母、外管座和支板的贴合，暂未进行整机连接验证。
 
 ## 工程图
 

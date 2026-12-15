@@ -19,10 +19,10 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
-MAX_PARTS = 96
+MAX_PARTS = 128
 MAX_SOLIDS = 1200
 MAX_DIMENSION = 20000.0
-ARRAY_OPERATIONS = ("blade_row", "airfoil_blade_row", "cylinder_row", "profiled_blade_row", "radial_blade_row")
+ARRAY_OPERATIONS = ("bolt_row", "nut_row", "blade_row", "airfoil_blade_row", "cylinder_row", "profiled_blade_row", "radial_blade_row")
 AERO_OPERATIONS = {"profiled_blade", "profiled_blade_row", "aero_blisk", "aero_disk", "radial_blade_row"}
 
 
@@ -52,6 +52,10 @@ PARAMETER_SCHEMAS = {
     "cylinder_row": _params({"radius": _POSITIVE, "height": _POSITIVE,
                              "orbit_radius": _POSITIVE,
                              "count": {"type": "integer", "minimum": 2, "maximum": 120}}),
+    "bolt_row": _params({"radius": _POSITIVE, "grip": _POSITIVE, "orbit_radius": _POSITIVE,
+                          "count": {"type": "integer", "minimum": 2, "maximum": 48}}),
+    "nut_row": _params({"radius": _POSITIVE, "orbit_radius": _POSITIVE,
+                         "count": {"type": "integer", "minimum": 2, "maximum": 48}}),
     "cone": _params({"radius_bottom": _number_schema(0, MAX_DIMENSION),
                      "radius_top": _number_schema(0, MAX_DIMENSION), "height": _POSITIVE}),
     "tube": _params({"outer_radius": _POSITIVE, "inner_radius": _POSITIVE,
@@ -90,6 +94,7 @@ PARAMETER_SCHEMAS.update({
     "profile_extrude": _params({"outer": LOOP_SCHEMA, "holes": HOLES_SCHEMA, "height": _POSITIVE}),
 })
 
+CUTTER_KINDS = ("box", "cylinder", "cone", "tube", "revolve", "cylinder_row")
 CUTTER_SCHEMA = {"anyOf": [
     {"type": "object", "additionalProperties": False,
      "required": ["operation", "parameters", "position", "rotation"],
@@ -97,7 +102,7 @@ CUTTER_SCHEMA = {"anyOf": [
                     "parameters": PARAMETER_SCHEMAS[operation],
                     "position": _vector_schema(3, -MAX_DIMENSION, MAX_DIMENSION),
                     "rotation": _vector_schema(3, -360, 360)}}
-    for operation in ("box", "cylinder", "cone")
+    for operation in CUTTER_KINDS
 ]}
 
 CAD_SCHEMA = {
@@ -249,6 +254,8 @@ def validate_cad(spec: Any) -> dict:
             raise ValueError("A cone must have at least one positive radius")
         if operation == "pipe" and p["radius"] * 2 >= min(math.dist(a, b) for a, b in zip(p["path"], p["path"][1:])):
             raise ValueError("Pipe diameter must be smaller than every path segment")
+        if operation in {"bolt_row", "nut_row"} and 2*p["radius"] >= p["orbit_radius"]*math.sin(math.pi/p["count"]):
+            raise ValueError("Insufficient angular spacing for fastener heads")
         if operation == "cylinder_row" and p["orbit_radius"] <= p["radius"]:
             raise ValueError("Cylinder-row orbit_radius must exceed cylinder radius")
         if operation in ("blade_row", "airfoil_blade_row"):
@@ -274,8 +281,12 @@ def validate_cad(spec: Any) -> dict:
         for cutter in cuts:
             if not isinstance(cutter, dict) or set(cutter) != {"operation", "parameters", "position", "rotation"}:
                 raise ValueError("Each cutter requires operation, parameters, position and rotation")
-            if cutter["operation"] not in ("box", "cylinder", "cone"):
-                raise ValueError("Cutters support only box, cylinder and cone")
+            if cutter["operation"] not in CUTTER_KINDS:
+                raise ValueError("Unsupported primitive cutter")
+            if cutter["operation"] == "cylinder_row":
+                cutter_count = cutter["parameters"].get("count", 0) if isinstance(cutter["parameters"], dict) else 0
+                if type(cutter_count) is not int or cutter_count > 48:
+                    raise ValueError("Pattern cutter supports up to 48 holes")
             # Reuse semantic checking without accepting nested executable recipes.
             cutter_part = {"name": "cutter", "operation": cutter["operation"],
                            "parameters": cutter["parameters"], "position": cutter["position"],
@@ -387,6 +398,17 @@ def build_cad(spec: dict) -> list[BuiltPart]:
                 cq.Workplane().newObject([wire]), isFrenet=True, makeSolid=True).val()
         elif op == "cylinder":
             shape = cq.Solid.makeCylinder(p["radius"], p["height"])
+        elif op in {"bolt_row", "nut_row"}:
+            # Positive Z points towards the bolt head. The origin is its seat
+            # (or the underside of the nut). The thread is a nominal cylinder.
+            r = p["radius"]
+            if op == "bolt_row":
+                head = cq.Workplane("XY").polygon(6, 3.7*r).extrude(1.28*r)
+                shank = cq.Workplane("XY").circle(r).extrude(-p["grip"]-2*r)
+                body = head.union(shank)
+            else:
+                body = cq.Workplane("XY").polygon(6, 3.7*r).circle(r).extrude(-1.55*r)
+            shape = body.val().translate((p["orbit_radius"], 0, 0))
         elif op == "cylinder_row":
             shape = cq.Solid.makeCylinder(p["radius"], p["height"]).translate((p["orbit_radius"], 0, 0))
         elif op == "cone":
@@ -424,8 +446,9 @@ def build_cad(spec: dict) -> list[BuiltPart]:
             cutter_part = {"name": "cutter", "operation": cutter["operation"],
                            "parameters": cutter["parameters"], "position": cutter["position"],
                            "rotation": cutter["rotation"], "color": [1, 1, 1, 1]}
-            tool = build_cad({"name": "cutter_model", "units": "mm", "assumptions": [],
-                              "parts": [cutter_part]})[0].shape
+            tools = build_cad({"name": "cutter_model", "units": "mm", "assumptions": [],
+                               "parts": [cutter_part]})
+            tool = (tools[0].shape if len(tools) == 1 else cq.Compound.makeCompound([t.shape for t in tools]))
             previous_volume = shape.Volume()
             shape = shape.cut(tool)
             if shape.Volume() >= previous_volume - 1e-8:

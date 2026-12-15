@@ -38,6 +38,47 @@ def test_impeller_counts_and_shaft_supports(family, banks, count):
         assert roles[side+"_bearing_outer_race"] == "stationary"
 
 
+def _seated(left, right):
+    """An assembly interface must meet without burying one solid in the other."""
+    assert left.distance(right) < 1e-6
+    assert sum(s.Volume() for s in left.intersect(right).Solids()) < 1e-6
+
+
+def _test_outlet(parts, sheets):
+    frame = parts["outlet_flange"]
+    plane_x = frame.BoundingBox().xmin
+
+    def end_faces(body):
+        return [f for f in body.Faces()
+                if abs(f.BoundingBox().xmin-plane_x) < 1e-6
+                and abs(f.BoundingBox().xmax-plane_x) < 1e-6]
+
+    seat, = end_faces(frame)
+    assert len(seat.innerWires()) == 9  # duct and eight through-holes
+    for name in sheets:
+        faces = end_faces(parts[name])
+        assert faces
+        for f in faces:
+            # The entire sheet end lands on the flange, not just a point.
+            area = sum(g.Area() for g in seat.intersect(f).Faces())
+            assert area == pytest.approx(f.Area(), rel=1e-7)
+
+
+def _test_register(parts, side, cover, support):
+    prefix = side+"_register_"
+    flange = parts[prefix+"flange"]
+    _seated(flange, parts[cover])
+    _seated(flange, parts[support])
+    assert len([k for k in parts if k.startswith(prefix+"studs_")]) == 6
+    for slot in ("000", "002"):
+        screw = parts[prefix+"studs_"+slot]
+        head = parts[prefix+"heads_"+slot]
+        _seated(screw, flange)
+        _seated(screw, parts[cover])
+        _seated(screw, head)
+        _seated(head, flange)
+
+
 def test_scroll_has_open_throat_tangential_exit_and_backward_vanes():
     import cadquery as cq
 
@@ -58,6 +99,20 @@ def test_scroll_has_open_throat_tangential_exit_and_backward_vanes():
     assert vane.Center().y < 0
     assert parts["outlet_flange"].distance(parts["spiral_scroll"]) < 1e-6
     assert parts["front_bearing_stand"].distance(parts["front_bearing_housing"]) < 1e-6
+    _test_outlet(parts, ("inlet_cover", "spiral_scroll", "drive_cover"))
+    _test_register(parts, "drive", "drive_cover", "drive_register_sleeve")
+    sleeve = parts["drive_register_sleeve"]
+    _seated(sleeve, parts["front_bearing_housing"])
+    assert sleeve.distance(parts["front_bearing_outer_race"]) > 0.01
+    assert sleeve.distance(parts["front_bearing_stand"]) > 0.01
+    for side in ("front", "rear"):
+        shoe = parts[side+"_bearing_foot"]
+        _seated(parts[side+"_bearing_stand"], shoe)
+        _seated(shoe, parts["bearing_base"])
+        screw = parts[side+"_foot_studs_000"]
+        _seated(screw, parts["bearing_base"])
+        _seated(screw, shoe)
+        _seated(screw, parts[side+"_foot_heads_000"])
 
 
 def test_long_cage_blades_share_the_center_ring_and_clear_stabilizer():
@@ -75,3 +130,7 @@ def test_long_cage_blades_share_the_center_ring_and_clear_stabilizer():
     # stabilizer, including phases between the discrete blade tips.
     assert ring.distance(parts["vortex_stabilizer"]) >= report["clearance_mm"]["cage_to_stabilizer_radial_lower_bound"]
     assert math.isclose(ring.Center().z, 440, abs_tol=1e-6)
+    _test_outlet(parts, ("front_end_cover", "rear_end_cover", "vortex_stabilizer", "crossflow_guide"))
+    for side in ("front", "rear"):
+        _test_register(parts, side, side+"_end_cover", side+"_bearing_housing")
+        _seated(parts[side+"_mounting_foot"], parts[side+"_end_cover"])
