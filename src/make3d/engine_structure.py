@@ -108,7 +108,9 @@ COMPACT_STRUCTURE_SCHEMA = {
 COMPACT_STRUCTURE_PROMPT = """Inspect the actual image. Fill the finite engine-family CHECKLIST, in MINIFIED JSON.
 Each family has exactly one named slot: do not enumerate individual blades, stages or repeated families.
 Use English evidence phrases of at most8 words. Say unknown when a family cannot be identified.
-observed=visible shape; inferred=plausible interpretation/hidden supplement; unknown=not identified.
+observed=visible shape or an identifiable visible region pointed to by a component label.
+A partly cut fan/rotor is observed if the blade row is visible; an unknown count alone does not make it inferred.
+inferred=plausible interpretation of a hidden component; unknown=not identified.
 box_1000=[left,top,right,bottom] in integer0..1000 IMAGE coordinates, not pixels or millimetres.
 For example the right half of the image is [500,0,1000,1000]. Unlocated/unknown parts use [].
 Classify the actual projection: oblique3D cutaway != flat orthographic section. Find the actual large fan,

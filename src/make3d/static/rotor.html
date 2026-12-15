@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>3D Make · 叶盘迭代工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2324594d'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='bold' font-size='30' fill='white'%3E3D%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/rotor.css">
+  <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="返回草图建模工作室"><span class="brand-mark">3D</span><span><strong>3D Make</strong><small>转子部件设计</small></span></a>
+    <nav aria-label="工作台导航"><a href="/">草图工作室</a><span aria-current="page">叶盘迭代</span></nav>
+    <span class="local-tag"><i></i>本地几何 · 版本留存</span>
+  </header>
+  <main class="layout">
+    <aside class="design-panel" aria-label="下一轮设计参数">
+      <div class="panel-intro"><span class="eyebrow">DESIGN / 迭代设计</span><h1>从单叶到整盘，<br>逐轮接近目标形态。</h1><p>修改参数、记录原因，再与上一轮对照。</p></div>
+      <form id="design-form">
+        <section class="form-section">
+          <div class="section-label"><b>01</b><h2>选择参照与结构</h2></div>
+          <label class="field" for="preset">部件参照<select id="preset" required disabled><option value="">正在读取本地参照…</option></select></label>
+          <label class="field" for="construction">构造方式<select id="construction" required><option value="assembled">装配式叶盘 · 分件</option><option value="integral">整体叶盘 · 连续实体</option></select></label>
+          <p id="construction-note" class="field-note"></p>
+        </section>
+        <section class="form-section">
+          <div class="section-label"><b>02</b><h2>叶片主要尺寸</h2><span>mm / °</span></div>
+          <div class="field-grid">
+            <label class="field">根部半径 <small>mm</small><input data-param="root_radius" type="number" min="0.01" max="20000" step="any" required></label>
+            <label class="field">尖部半径 <small>mm</small><input data-param="tip_radius" type="number" min="0.01" max="20000" step="any" required></label>
+          </div>
+          <label class="field">周向叶片数 <small>片</small><input data-param="count" type="number" min="2" max="64" step="1" required></label>
+          <div class="station-inputs" role="group" aria-label="根中尖完整弦长与轴向角度">
+            <div class="station-input-head"><span>截面</span><span>完整弦长 / mm</span><span>弦向角 / °</span></div>
+            <div><span>根部</span><input aria-label="根部完整弦长 mm" data-param="root_chord" type="number" min="0.01" max="20000" step="any" required><input aria-label="根部弦向角 度" data-param="stagger_root_deg" type="number" min="-80" max="80" step="any" required></div>
+            <div><span>中部</span><input aria-label="中部完整弦长 mm" data-param="mid_chord" type="number" min="0.01" max="20000" step="any" required><input aria-label="中部弦向角 度" data-param="stagger_mid_deg" type="number" min="-80" max="80" step="any" required></div>
+            <div><span>尖部</span><input aria-label="尖部完整弦长 mm" data-param="tip_chord" type="number" min="0.01" max="20000" step="any" required><input aria-label="尖部弦向角 度" data-param="stagger_tip_deg" type="number" min="-80" max="80" step="any" required></div>
+          </div>
+          <p class="field-note">角度从轴向 +Z 朝切向 +X 量起。完整弦长与轴向投影不同；前视重叠不能直接判为干涉。</p>
+        </section>
+        <details class="advanced"><summary>叶型、积叠与叶根参数</summary><div class="field-grid">
+          <label class="field">根部厚度比 t/c<input data-param="thickness_root_ratio" type="number" min="0.025" max="0.3" step="any" required></label>
+          <label class="field">尖部厚度比 t/c<input data-param="thickness_tip_ratio" type="number" min="0.025" max="0.3" step="any" required></label>
+          <label class="field">根部弯度比 m/c<input data-param="camber_root_ratio" type="number" min="-0.2" max="0.2" step="any" required></label>
+          <label class="field">尖部弯度比 m/c<input data-param="camber_tip_ratio" type="number" min="-0.2" max="0.2" step="any" required></label>
+          <label class="field">扫掠 <small>mm</small><input data-param="sweep" type="number" min="-20000" max="20000" step="any" required></label>
+          <label class="field">倾斜 <small>mm</small><input data-param="lean" type="number" min="-20000" max="20000" step="any" required></label>
+          <label class="field">叶根埋入 <small>mm</small><input data-param="root_embed" type="number" min="0.01" max="20000" step="any" required></label>
+        </div><p class="field-note">截面、积叠和埋根均为设计控制量，真实型面与连接细节需另有图纸或测量。</p></details>
+        <details class="advanced"><summary>盘毂与轮缘参数</summary><div class="field-grid">
+          <label class="field">轴孔半径 <small>mm</small><input data-param="bore_radius" type="number" min="0.01" max="20000" step="any" required></label>
+          <label class="field">盘腹厚度 <small>mm</small><input data-param="web_thickness" type="number" min="0.01" max="20000" step="any" required></label>
+          <label class="field">轮缘轴向宽 <small>mm</small><input data-param="rim_width" type="number" min="0.01" max="20000" step="any" required></label>
+          <label class="field">轮毂轴向厚 <small>mm</small><input data-param="hub_thickness" type="number" min="0.01" max="20000" step="any" required></label>
+          <label class="field">轮缘径向深 <small>mm</small><input data-param="rim_radial_depth" type="number" min="0.01" max="20000" step="any" required></label>
+          <label class="field">叶根圆角 <small>mm</small><input data-param="root_fillet" type="number" min="0" max="100" step="any" required></label>
+        </div><p class="field-note">几何可构造性由后台检查。装配式叶盘未恢复榫头、榫槽及轴向保持结构。</p></details>
+        <section class="form-section save-section">
+          <div class="section-label"><b>03</b><h2>保存为下一轮</h2></div>
+          <div class="edit-origin"><span id="edit-origin">从参照参数新建</span><button id="reset-preset" type="button">恢复参照</button></div>
+          <label class="field" for="change-note">本轮修改说明<textarea id="change-note" rows="3" maxlength="800" required placeholder="写下修改了什么，以及希望改善的形态。"></textarea></label>
+          <button id="save-design" class="primary" type="submit" disabled>生成并保存下一轮 <span>↗</span></button>
+          <p class="field-note">每轮保留完整参数、父版本、修改说明及后台生成的几何文件。</p>
+        </section>
+      </form>
+    </aside>
+    <section class="workspace" aria-label="版本对照工作区">
+      <div class="workspace-heading"><div><span class="eyebrow">COMPARE / 形态与几何对照</span><h2>让每一次改动都有依据。</h2><p>同坐标、同尺度查看整盘与单叶，保留差异和仍待确认的结构。</p></div><button id="refresh-jobs" class="quiet" type="button">刷新记录</button></div>
+      <div id="task-status" class="task-status" role="status" aria-live="polite">正在读取参照与历史记录…</div>
+      <div class="compare-toolbar">
+        <div class="button-group" aria-label="几何视图"><button data-view="front" type="button" aria-pressed="false">前视</button><button data-view="side" type="button" aria-pressed="false">侧视</button><button data-view="iso" type="button" aria-pressed="true">45°</button><button id="fit-views" type="button">适应视图</button></div>
+        <div class="toolbar-right"><label>查看<select id="geometry-mode"><option value="assembly">整盘</option><option value="single">单叶</option></select></label><label class="sync-label"><input id="sync-views" type="checkbox" checked>同步视角</label></div>
+      </div>
+      <div class="compare-grid">
+        <article class="version-card version-a" aria-labelledby="version-title-a">
+          <div class="version-heading"><span class="version-letter">A</span><label id="version-title-a" for="revision-a">对照版本<select id="revision-a"><option value="">选择本地记录</option></select></label></div>
+          <div class="viewport" id="viewer-a"><div class="viewer-message" id="viewer-message-a">选择一个已生成的版本</div><span class="axis-note">+Z 轴向 / 下游 · mm</span></div>
+          <div class="version-meta"><div id="version-meta-a">尚未选择版本</div><button id="edit-a" class="quiet" type="button" disabled>以 A 继续设计</button></div>
+          <p id="version-note-a" class="version-note">修改说明会随记录保存。</p><div id="downloads-a" class="downloads" aria-label="A版本文件下载"></div>
+        </article>
+        <article class="version-card version-b" aria-labelledby="version-title-b">
+          <div class="version-heading"><span class="version-letter">B</span><label id="version-title-b" for="revision-b">当前版本<select id="revision-b"><option value="">选择本地记录</option></select></label></div>
+          <div class="viewport" id="viewer-b"><div class="viewer-message" id="viewer-message-b">生成下一轮，或选择已有版本</div><span class="axis-note">+Z 轴向 / 下游 · mm</span></div>
+          <div class="version-meta"><div id="version-meta-b">尚未选择版本</div><button id="edit-b" class="quiet" type="button" disabled>以 B 继续设计</button></div>
+          <p id="version-note-b" class="version-note">修改说明会随记录保存。</p><div id="downloads-b" class="downloads" aria-label="B版本文件下载"></div>
+        </article>
+      </div>
+      <p class="view-caption"><span id="scale-note">同一坐标与物理比例 · 拖动旋转，滚轮缩放，右键平移</span><span id="view-caption">正交 45° 视图</span></p>
+      <section class="comparison-section" aria-labelledby="metrics-title"><div class="section-heading"><div><span class="eyebrow">GEOMETRY / 后台几何指标</span><h3 id="metrics-title">用参数与实体检查解释变化</h3></div><span class="scope-tag">构造检查 ≠ 工程验收</span></div><p class="section-description">以下数据来自所选版本的后台记录。差值表示 B − A，不评价改善与否。</p><div class="table-wrap"><table class="metrics-table"><thead><tr><th scope="col">指标</th><th scope="col">A</th><th scope="col">B</th><th scope="col">差值</th></tr></thead><tbody id="metrics-body"><tr><td colspan="4">选择版本后显示指标。</td></tr></tbody></table></div>
+        <details class="data-details" open><summary>根 / 中 / 尖控制截面对照</summary><div class="table-wrap"><table class="stations-table"><thead><tr><th scope="col">截面</th><th scope="col">A 全弦<br><small>mm</small></th><th scope="col">B 全弦<br><small>mm</small></th><th scope="col">A 弦向角<br><small>°，相对轴向</small></th><th scope="col">B 弦向角<br><small>°，相对轴向</small></th><th scope="col">A 轴向投影<br><small>mm</small></th><th scope="col">B 轴向投影<br><small>mm</small></th></tr></thead><tbody id="stations-body"><tr><td colspan="7">尚无后台截面指标。</td></tr></tbody></table></div><p class="field-note">中部为当前参数化控制截面，不将文献中的第7回转流面认定为精确50%展高。</p></details>
+        <details class="data-details"><summary>完整参数与本轮记录</summary><div class="parameter-records"><pre id="record-a" aria-label="A版本完整参数">未选择 A</pre><pre id="record-b" aria-label="B版本完整参数">未选择 B</pre></div></details>
+      </section>
+      <section class="comparison-section" aria-labelledby="reference-title"><div class="section-heading"><div><span class="eyebrow">EVIDENCE / 来源与未确认项</span><h3 id="reference-title">保留参照，也保留未知</h3></div></div><p class="section-description">文献中的片数和尺寸属于参照，修改参数后不代表当前版本仍满足这些原始条件。</p><div class="reference-grid"><article id="reference-a" class="reference-card"><h4>A · 来源与假设</h4><p>选择版本后读取来源记录。</p></article><article id="reference-b" class="reference-card"><h4>B · 来源与假设</h4><p>选择版本后读取来源记录。</p></article></div><p class="scope-note">装配式叶盘仍未恢复榫头、榫槽、配合与轴向保持结构。整体叶盘的连续实体也不代表已完成强度、气动、材料或制造验证。</p></section>
+      <footer>本地参数与版本留存 · STEP / GLB / STL · 叶盘与单叶对照</footer>
+    </section>
+  </main>
+  <script type="module" src="/static/rotor.js"></script>
+</body>
+</html>

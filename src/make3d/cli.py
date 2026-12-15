@@ -39,7 +39,7 @@ def main():
     sketch.add_argument("--model", default="make3d:9b-vision")
     sketch.add_argument("--endpoint")
     sketch.add_argument("--seed", type=int, default=0)
-    sketch.add_argument("--workflow", choices=["auto", "engine", "cad", "axial"], default="auto")
+    sketch.add_argument("--workflow", choices=["auto", "engine", "cad", "axial", "profile"], default="auto")
     sub.add_parser("skills",help="List the actual local engine skill pack")
     recognize=sub.add_parser("engine-recognize",help="Recognize an engine component/evidence graph using local vision skills")
     recognize.add_argument("image",type=Path)

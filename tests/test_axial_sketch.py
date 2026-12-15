@@ -60,6 +60,27 @@ def test_classifier_uses_the_same_model_image_not_filename_or_prompt_keywords(tm
     assert metrics["source"] == "local-ollama-image-workflow-selection"
 
 
+@pytest.mark.parametrize(("features", "expected"), [
+    (["Drawing title: Turbo-fan Engine", "Front fan", "Low-pressure compressor", "High-pressure compressor"],
+     "axial_assembly"),
+    (["Drawing title: Ducted axial fan", "One wheel", "No compressor or turbine stages"], "axial_fan"),
+    (["Drawing title: Centrifugal Pump", "Volute and impeller"], "centrifugal_pump"),
+    (["Drawing title: Centrifugal Compressor", "Impeller and diffuser"], "centrifugal_compressor"),
+    (["Drawing title: Industrial Gas Turbine", "Combustor and a generator"], "industrial_gas_turbine"),
+    (["设备名称 电动机", "定子绕组与转子"], "electric_motor"),
+    (["Multiple rotor stages with blades", "Text label 'GAS TURBINE / 24 ROTORS'"], "gas_turbine_rotor"),
+    (["Drawing title: Centrifugal Pump", "Volute and impeller", "Coupled electric motor", "Stator winding"], "axial_fan"),
+])
+def test_classifier_reconciles_turbofan_evidence_without_overriding_a_single_wheel(tmp_path, features, expected):
+    original = {**decision("axial_fan"), "observed_features": features}
+    with patch("make3d.axial_sketch._request", return_value=reply(original)), \
+            patch("make3d.axial_sketch.vision_status", return_value={"vision": True}):
+        result, metrics = classify_sketch(sketch(tmp_path))
+    assert result["workflow"] == expected
+    assert json.loads(metrics["response"]["message"]["content"]) == original
+    assert ("evidence_route_correction" in metrics) == (expected != "axial_fan")
+
+
 def test_recipe_is_real_model_output_and_preserves_requested_dimensions_and_counts(tmp_path):
     with patch("make3d.axial_sketch._request", return_value=axial_reply()) as request, \
             patch("make3d.axial_sketch.vision_status", return_value={"model": "make3d:9b-vision", "vision": True}):
@@ -168,6 +189,34 @@ def test_explicit_generic_workflow_skips_classifier_without_changing_image_gener
     assert result["status"] == "test"
 
 
+def test_auto_machine_sketch_preserves_drawn_dimensions_and_retains_image_on_retry(tmp_path):
+    source = sketch(tmp_path)
+    measured = {"name": "DrawingPump", "family": "centrifugal_pump",
+                "dimensions_mm": {"length": 560, "outer_diameter": 360, "shaft_diameter": None,
+                                  "port_diameter": 90},
+                "counts": {"compressor_stages": None, "turbine_stages": None, "impeller_blades": 7},
+                "observations": ["Curved impeller blades and a tangential discharge"]}
+    wrong_family = {**measured, "family": "electric_motor"}
+    with patch("make3d.axial_sketch._request", return_value=reply(decision("centrifugal_pump"))) as classify, \
+            patch("make3d.axial_sketch.vision_status", return_value={"vision": True}), \
+            patch("make3d.machine_sketch._request", side_effect=[reply(wrong_family), reply(measured)]) as read, \
+            patch("make3d.machine_sketch.export_rotating_machine",
+                  return_value={"spec": {"name": "DrawingPump"}, "report": {"family": "centrifugal_pump"},
+                                "files": {}}) as export:
+        result = build_sketch(source, "", tmp_path / "machine")
+    assert "centrifugal_pump" in classify.call_args.args[2]["format"]["properties"]["workflow"]["enum"]
+    assert read.call_count == 2
+    request = read.call_args.args[2]
+    assert request["format"]["properties"]["family"]["enum"] == ["centrifugal_pump"]
+    assert request["messages"][1]["images"] == classify.call_args.args[2]["messages"][1]["images"]
+    assert export.call_args.args[0] == measured
+    assert result["workflow"] == "rotating_machine"
+    assert json.loads(Path(result["files"]["machine_recipe"]).read_text(encoding="utf-8")) == measured
+    assert Path(result["files"]["machine_input"]).read_bytes() == base64.b64decode(request["messages"][1]["images"][0])
+    assert json.loads(Path(result["receipt"]).read_text(encoding="utf-8"))["workflow_selection"]["decision"] == decision(
+        "centrifugal_pump")
+
+
 def test_real_image_measurements_reach_default_axial_compile_and_export(tmp_path):
     source = Path(__file__).resolve().parents[1] / "examples/sketch-engine.png"
     raw = json.loads((source.parent / "generated-engine/semantic-recipe.json").read_text(encoding="utf-8"))
@@ -187,7 +236,8 @@ def test_real_image_measurements_reach_default_axial_compile_and_export(tmp_path
     assert seen["profile"] is not None
     assert result["profile_measurement"]["status"] == "accepted"
     assert result["measured_profile"]["stations"][-1]["outer_radius"] < .33
-    rows = [p for p in result["spec"]["parts"] if p["name"].startswith("turbine_rotor_") and p["operation"] == "airfoil_blade_row"]
+    rows = [p for p in result["spec"]["parts"]
+            if p["operation"] == "profiled_blade_row" and p["parameters"]["family"] == "turbine"]
     assert [round(p["position"][2] / raw["length_mm"], 6) for p in rows] == result["measured_profile"]["blade_bands"]["turbine"]
     assert result["procedural_tool"]["measurement_overrides_unmeasured_proportions"]
     assert Path(result["files"]["profile_overlay"]).is_file()

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>3D Maker · 实测试车仪表盘</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/test-run.css">
+  <style>
+    *,*::before,*::after{box-sizing:border-box}
+    body{margin:0;background:#eef3f8;color:#172b43;font:14px/1.5 system-ui,"Microsoft YaHei UI",sans-serif}
+    .test-top{background:#142b49;color:#fff;border-bottom:1px solid #314662}
+    .test-top-inner{max-width:1650px;min-height:65px;margin:auto;padding:12px clamp(14px,3vw,38px);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    .test-brand{display:flex;align-items:center;gap:11px;font-weight:650;white-space:nowrap}
+    .test-brand a{color:#f3f7ff;text-decoration:none}
+    .test-brand span{border-left:1px solid #58718f;padding-left:11px;color:#d9e5f6;font-weight:500}
+    .test-top nav{display:flex;gap:5px;flex-wrap:wrap}
+    .test-top nav a{display:inline-flex;color:#d3e1f3;text-decoration:none;padding:6px 10px;border-radius:5px}
+    .test-top nav a[aria-current],.test-top nav a:hover{background:#2a466b;color:white}
+    .test-top a:focus-visible{outline:2px solid #a3cdff;outline-offset:2px}
+  </style>
+</head>
+<body>
+  <header class="test-top"><div class="test-top-inner">
+    <div class="test-brand"><a href="/">3D Maker</a><span>实测试车仪表盘</span></div>
+    <nav aria-label="工作台"><a href="/">草图与有限元</a><a href="/test-runs" aria-current="page">实测试车</a></nav>
+  </div></header>
+  <main id="test-run-workspace"><p role="status">正在读取本机试车台次…</p></main>
+  <script type="module" src="/static/test-run.js"></script>
+</body>
+</html>

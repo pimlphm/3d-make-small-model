@@ -1,0 +1,244 @@
+"""Editable model-space mechanical sheets. All input and DXF coordinates are in mm."""
+from html import escape
+import math
+from pathlib import Path
+import unicodedata
+import re
+
+import ezdxf
+from ezdxf.enums import TextEntityAlignment
+
+LAYERS = {
+    "OUTLINE": (7, 35, "Continuous", "#172b36"),
+    "HIDDEN": (8, 15, "M3D_DASH", "#7c8992"),
+    "CENTER": (4, 15, "M3D_AXIS", "#427991"),
+    "SECTION": (8, 13, "Continuous", "#7f939e"),
+    "DIM": (3, 18, "Continuous", "#006c70"),
+    "NOTES": (7, 18, "Continuous", "#233842"),
+    "FRAME": (7, 35, "Continuous", "#193743"),
+    "TABLE": (7, 18, "Continuous", "#48606a"),
+    "VERIFY": (1, 20, "Continuous", "#aa5529"),
+}
+LABELS = {"fan_rotor":"风扇动叶","fan_disk":"风扇轮盘","main_shaft":"主轴","high_pressure_shaft":"高压轴",
+          "intermediate_pressure_shaft":"中压轴","inlet_spinner":"进气整流锥","core_rotor_drum":"转子鼓筒",
+          "inlet_lip":"进气唇口","outer_casing":"外机匣","outlet_centerbody":"排气中心体",
+          "turbofan":"涡扇发动机","axial_turbine":"轴流涡轮","axial_compressor":"轴流压气机"}
+def num(x):
+    return f"{x:.3f}".rstrip("0").rstrip(".") if abs(x)>.0005 else "0"
+
+
+def label(group, receipt):
+    m = receipt.get("machine") or {}
+    if not group:
+        if receipt.get("hand_profile"):
+            return "轮廓零件"
+        kind = (receipt.get("recipe") or {}).get("model_kind") or (receipt.get("structure_graph") or {}).get("engine_kind")
+        return m.get("family_label") or LABELS.get(kind) or receipt["spec"]["name"]
+    for item in m.get("components", []):
+        if item.get("id")==group:
+            return item.get("label") or group
+    match=re.fullmatch(r"(compressor|turbine)_(rotor|stator)_(\d+)(_disk)?",group)
+    if match:
+        return ("压气机" if match[1]=="compressor" else "涡轮")+f"第 {match[3]} 级"+(
+            "轮盘" if match[4] else "动叶" if match[2]=="rotor" else "静叶")
+    return LABELS.get(group,group.replace("_"," "))
+
+
+def scale_description(receipt):
+    machine=receipt.get("machine") or {}
+    basis=machine.get("scale_status")
+    if (receipt.get("metrics") or {}).get("source")=="reference-template":
+        return "机型库示例 · 尺寸和数量均为示例值"
+    if basis=="dxf-units":
+        return "DXF 图纸单位换算 · 截面假设待核"
+    if basis=="specified-diameter":
+        return "外径已校准 · 厚度为假设值"
+    if basis=="specified-length":
+        return "全长已校准 · 其余按图比例"
+    if basis=="nominal-unscaled" and machine.get("radial_profile"):
+        return "外径暂定 300 mm · 厚度为假设值"
+    if basis=="nominal-unscaled":
+        return "比例草模 · 未校准尺寸"
+    if "annotation" in (machine.get("parameter_basis") or {}).get("dimensions_mm",{}).values():
+        return "部分尺寸来自标注 · 余项估算"
+    if receipt.get("hand_profile"):
+        return "按平面轮廓与设定厚度建模"
+    return "概念尺寸 · 按三维模型投影"
+
+
+def default_notes(receipt, group=None):
+    part=next((p for p in receipt["spec"]["parts"] if p["name"]==group),None)
+    op=part["operation"] if part else ""
+    name=(group or (receipt.get("machine") or {}).get("family") or
+          (receipt.get("recipe") or {}).get("model_kind") or (receipt.get("structure_graph") or {}).get("engine_kind") or "").lower()
+    if "blade" in op or "blade" in name or "vane" in name:
+        specific=["叶型按三维曲面加工，检查根、中、尖截面及扭角。","保护前后缘，检查叶根过渡和表面缺陷，成组复核质量差。"]
+    elif "flange" in name or (receipt.get("machine") or {}).get("radial_profile") and group=="main_shaft":
+        specific=["以内孔和定位端面为基准，复核外圆跳动及端面平行度。","孔系、键槽如有，按核定分度及配合要求加工，清理孔口。"]
+    elif "pulley" in name:
+        specific=["以配合孔定位，同次装夹车削带槽和轮缘，复核槽角、槽距及节径。",
+                  "检查各槽相对基准轴线的径向跳动与侧面摆差，槽面不得有毛刺或划伤。"]
+    elif "flywheel" in name:
+        specific=["以轮毂孔及端面为基准复核轮缘同轴度，检查轮辐根部过渡和表面缺陷。",
+                  "复测轮缘跳动和质量偏心，按核准方案校核强度与动平衡。"]
+    elif "coupling" in name:
+        specific=["按配对基准加工两半联轴器，复测两端内孔、法兰端跳及销孔分布圆。",
+                  "检查柱销与弹性套配合、轴向间隙及对中，核实弹性材料和额定转矩。"]
+    elif "blower" in name or "crossflow" in name:
+        specific=["复核叶片安装角、旋向和周向分度，检查支承座及轮毂的同轴度。",
+                  "检查转子与蜗舌或导流板间隙，复测端面跳动，按核准要求校核平衡。"]
+    elif "turbocharger" in name:
+        specific=["复查共轴两端的叶根过渡、进排气蜗壳接口和各叶尖间隙。",
+                  "按核定基准复测轴颈及叶轮跳动，两轮与轴组成转子后校核平衡。"]
+    elif "shaft" in name or "disc_rotor" in name:
+        specific=["以轴颈公共轴线为基准，精加工后复测各档轴径及径向跳动。","检查轴肩端面跳动、轴向定位尺寸和过渡圆角，保护配合面。"]
+    elif "gear" in name:
+        specific=["按核定齿形加工，以内孔定位，检查齿厚、齿距与径向跳动。","齿制、模数、压力角、热处理和齿面硬度须另行确认。"]
+    elif "compressor" in name or "impeller" in name or "rotor" in name or "fan" in name or "turbine" in name:
+        specific=["复核各排叶片数量、旋向和安装角，检查叶根过渡与叶尖间隙。","以转轴基准复检径向、端面跳动，装配后按批准要求校核平衡。"]
+    elif op in {"tube","aero_disk","revolve","cylinder"} or "disk" in name:
+        specific=["按公共回转轴线装夹，精车外圆和端面，复核配合尺寸。","检查端面与径向跳动，孔口去毛刺，不得损伤定位面。"]
+    elif receipt.get("hand_profile") or op=="profile_extrude":
+        specific=["以主平面及定位边为基准，核对外轮廓、厚度和孔位。","加工后检查平面度、孔径及边缘缺陷，保持定位面完好。"]
+    else:
+        specific=["按核定基准加工定位面和安装孔，复检配合尺寸及形位偏差。","装配时核对定位面和连接关系，检查运动间隙与干涉。"]
+    return [*specific,"清除毛刺、切屑与油污，锐边按核定工艺倒钝，成品防护。",
+            "投产前确认材料、热处理、粗糙度、公差及验收限值。"]
+
+
+def _width(s):
+    return sum(1 if unicodedata.east_asian_width(c) in "FWA" else .61 for c in s)
+
+
+def _clean(s):
+    return re.sub(r"[\x00-\x1f\\<>%{}]"," ",str(s)).strip()
+
+
+def _factor(ratio):
+    # Choose the smallest paper-to-model ratio that fits, including reductions.
+    exp=math.floor(math.log10(ratio))
+    for v in (1,1.25,1.5,2,2.5,3,4,5,6,8,10):
+        if v*10**exp >= ratio*(1-1e-9):
+            return v*10**exp
+
+
+class Sheet:
+    def __init__(self, factor):
+        self.f=factor
+        self.doc=ezdxf.new("R2010",units=4)
+        self.doc.header["$MEASUREMENT"]=1
+        self.doc.header["$INSUNITS"]=4
+        self.doc.header["$LWDISPLAY"]=1
+        self.m=self.doc.modelspace()
+        self.doc.linetypes.add("M3D_DASH",pattern=[3.5*factor,2.5*factor,-factor])
+        self.doc.linetypes.add("M3D_AXIS",pattern=[13*factor,10*factor,-factor,1*factor,-factor])
+        for name,(color,weight,ltype,_) in LAYERS.items():
+            self.doc.layers.add(name=name,color=color,linetype=ltype,lineweight=weight)
+        style=self.doc.styles.new("M3D_CN",dxfattribs={"font":"simhei.ttf"})
+        dim=self.doc.dimstyles.new("M3D_MM",dxfattribs={"dimtxt":2.65,"dimscale":factor,"dimasz":2.1,
+             "dimexo":.8,"dimexe":1.5,"dimgap":.75,"dimdec":3,"dimzin":8,"dimtad":1,
+             "dimtih":0,"dimtoh":0,"dimlfac":1,"dimdsep":46,"dimtxsty":style.dxf.name})
+        self.svg=['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" width="1680" height="1188">',
+                  '<rect width="420" height="297" fill="#fff"/>']
+        self.measurements=[]
+        self.doc.set_modelspace_vport(height=310*factor,center=(210*factor,148.5*factor))
+        self.doc.header["$EXTMIN"]=(0,0,0)
+        self.doc.header["$EXTMAX"]=(420*factor,297*factor,0)
+
+    def xy(self,x,y):
+        return float(x)*self.f,float(y)*self.f
+
+    def path(self,pts,layer="TABLE",*,draft=False):
+        if len(pts)<2:
+            return
+        if not draft:
+            p=[self.xy(x,y) for x,y in pts]
+            if len(p)==2:
+                self.m.add_line(*p,dxfattribs={"layer":layer})
+            else:
+                self.m.add_lwpolyline(p,dxfattribs={"layer":layer},close=p[0]==p[-1])
+        dash={"HIDDEN":' stroke-dasharray="2.5 1"',"CENTER":' stroke-dasharray="10 1 1 1"'}.get(layer,'')
+        s=" ".join(f"{x:.4f},{297-y:.4f}" for x,y in pts)
+        self.svg.append(f'<polyline fill="none" stroke="{LAYERS[layer][3]}" stroke-width="{LAYERS[layer][1]/100}"{dash} points="{s}"/>')
+
+    def line(self,a,b,c,d,layer="TABLE",draft=False):
+        self.path([(a,b),(c,d)],layer,draft=draft)
+
+    def box(self,x,y,X,Y,layer="FRAME"):
+        self.path([(x,y),(X,y),(X,Y),(x,Y),(x,y)],layer)
+
+    def text(self,x,y,value,h=3.,layer="NOTES",*,center=False,fit=None,vertical=False,draft=False):
+        value=str(value)
+        if not value:
+            return
+        if fit:
+            h=min(h, fit/max(_width(value),1))
+        if not draft:
+            t=self.m.add_text(value,dxfattribs={"height":h*self.f*.85,"rotation":90 if vertical else 0,
+                                                "layer":layer,"style":"M3D_CN"})
+            t.set_placement(self.xy(x,y),align=TextEntityAlignment.MIDDLE_CENTER if center else TextEntityAlignment.MIDDLE_LEFT)
+        anchor="middle" if center else "start"
+        tr=f' transform="rotate(-90 {x} {297-y})"' if vertical else ""
+        self.svg.append(f'<text x="{x}" y="{297-y}" dominant-baseline="central" text-anchor="{anchor}"{tr} font-size="{h}" font-family="Microsoft YaHei,SimHei,sans-serif" fill="{LAYERS[layer][3]}">{escape(value)}</text>')
+
+    def circle(self,x,y,r,layer):
+        if r<=0:return
+        self.m.add_circle(self.xy(x,y),r*self.f,dxfattribs={"layer":layer})
+        dash=' stroke-dasharray="2.5 1"' if layer=="HIDDEN" else ""
+        self.svg.append(f'<circle cx="{x}" cy="{297-y}" r="{r}" fill="none" stroke="{LAYERS[layer][3]}" stroke-width="{LAYERS[layer][1]/100}"{dash}/>')
+
+    def dim(self,p1,p2,offset,*,vertical=False,diameter=False):
+        # Keep native DIMENSION entities with anonymous graphics blocks. The
+        # browser draws a vector preview at the same extension-line coordinates.
+        if vertical:
+            x1,y1=p1[1],p1[0]; x2,y2=p2[1],p2[0]
+        else:
+            x1,y1=p1; x2,y2=p2
+        if x2<=x1+1e-6:
+            return
+        fmt="%%c<>" if diameter else "<>"
+        base=(offset,x1) if vertical else (x1,offset)
+        d=self.m.add_linear_dim(base=self.xy(*base),p1=self.xy(*p1),p2=self.xy(*p2),
+            angle=90 if vertical else 0,dimstyle="M3D_MM",text=fmt,dxfattribs={"layer":"DIM"})
+        d.render()
+        expected=(x2-x1)*self.f
+        self.measurements.append(expected)
+        def mark(points):
+            self.path([(b,a) if vertical else (a,b) for a,b in points],"DIM",draft=True)
+        for x,y,side in ((x1,y1,1),(x2,y2,-1)):
+            sign=1 if offset>y else -1
+            mark([(x,y+sign*.7),(x,offset+sign*1.25)])
+            mark([(x+side*2,offset-.37),(x,offset),(x+side*2,offset+.37)])
+        mark([(x1,offset),(x2,offset)])
+        mid=(x1+x2)/2
+        # When the text cannot fit between extension lines, place the preview
+        # label outside as CAD does for narrow diameters and short shoulders.
+        if (x2-x1) < _width(num(expected))*2.95+6:
+            mid=x2+9
+            mark([(x2,offset),(x2+17,offset)])
+        xy=(offset-2.25,mid) if vertical else (mid,offset+2.25)
+        self.text(*xy,("Ø" if diameter else "")+num(expected),2.95,"DIM",center=True,vertical=vertical,draft=True)
+
+    def view(self,view,xy,axes=None):
+        for key,layer in (("hidden","HIDDEN"),("hatch","SECTION"),("visible","OUTLINE")):
+            for path in view.get(key,[]):
+                self.path([xy(u,v) for u,v in path],layer)
+        for key,layer in (("circles","OUTLINE"),("hidden_circles","HIDDEN")):
+            for u,v,r in view.get(key,[]):
+                self.circle(*xy(u,v),r/self.f,layer)
+        if axes:
+            a,b,c,d=view["bounds"]
+            if axes[0] is not None:
+                x,y=xy(axes[0],b)
+                self.line(x,y-3,x,xy(axes[0],d)[1]+3,"CENTER")
+            if axes[1] is not None:
+                x,y=xy(a,axes[1])
+                self.line(x-3,y,xy(c,axes[1])[0]+3,y,"CENTER")
+
+    def save(self,folder):
+        path=Path(folder)
+        path.mkdir(parents=True,exist_ok=True)
+        self.doc.saveas(path/"sheet.dxf")
+        (path/"sheet.svg").write_text("".join(self.svg)+"</svg>",encoding="utf8")
+        return {"dimensions_mm":self.measurements,"entities":len(self.m),"paper_mm":[420,297],
+                "paper_to_model":self.f,"units":"mm","layers":list(LAYERS)}

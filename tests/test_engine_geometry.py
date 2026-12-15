@@ -5,7 +5,7 @@ import math
 import pytest
 
 from make3d.cad import build_cad, validate_cad
-from make3d.engine_geometry import _curve, compile_engine_geometry
+from make3d.engine_geometry import _curve, _profile_interval, compile_engine_geometry
 
 
 def recipe():
@@ -41,6 +41,12 @@ def test_profile_interpolation_retains_measured_stations_without_radius_overshoo
     assert all(a[0] < b[0] for a, b in zip(sampled, sampled[1:]))
 
 
+def test_profile_split_omits_numerically_coincident_interpolation_sample():
+    interval = _profile_interval([(0., 190.), (679.9999999999999, 150.), (900., 134.)], 0., 680.)
+    assert [z for z, _ in interval] == [0., 680.]
+    assert interval[-1][1] == pytest.approx(150.)
+
+
 def test_observed_centers_and_counts_preserved_and_no_transparent_casings():
     model = compile_engine_geometry(recipe(), profile())
     assert validate_cad(model) == model
@@ -50,15 +56,20 @@ def test_observed_centers_and_counts_preserved_and_no_transparent_casings():
     assert parts["turbine_rotor_1"]["position"][2] == pytest.approx(.74 * 800)
     for name in ("fan_rotor", "compressor_rotor_1", "compressor_rotor_2", "turbine_rotor_1"):
         assert parts[name]["parameters"]["count"] == 6
-        assert parts[name]["operation"] == "airfoil_blade_row"
+        assert parts[name]["operation"] == "profiled_blade_row"
     for name in ("outer_casing", "core_casing", "combustor_outer", "combustor_inner"):
         assert parts[name]["parameters"]["angle"] == 360
         assert parts[name]["color"][3] == 1
-    outline = parts["outer_casing"]["parameters"]["profile"]
-    assert max(r for r, _ in outline) == 200
-    assert min(z for _, z in outline) == 0
-    assert max(z for _, z in outline) == 800
-    assert outline[len(outline) // 2 - 1][0] == pytest.approx(60)
+    outer_parts = [parts[name] for name in ("outer_casing", "outer_casing_bypass", "outer_casing_aft")]
+    outlines = [part["parameters"]["profile"] for part in outer_parts]
+    assert max(r for outline in outlines for r, _ in outline) == 200
+    assert outlines[0][0][1] == 0
+    assert outlines[-1][len(outlines[-1]) // 2 - 1] == pytest.approx([60, 800])
+    for fore, aft in zip(outlines, outlines[1:]):
+        fore_edge = len(fore) // 2
+        assert fore[fore_edge - 1] == aft[0]
+        assert fore[fore_edge] == aft[-1]
+    assert {"core_casing_combustion", "core_casing_turbine"} <= parts.keys()
 
 
 @pytest.mark.parametrize("mutate", [
@@ -97,29 +108,83 @@ def test_closed_airfoils_have_real_camber_and_tessellate_watertight():
 def test_kernel_casings_match_observed_bounds_and_rotor_roots_join_continuous_drum():
     pytest.importorskip("cadquery")
     model = compile_engine_geometry(recipe(), profile())
-    keep = {"outer_casing", "core_rotor_drum", "compressor_rotor_1"}
+    keep = {"outer_casing", "outer_casing_bypass", "outer_casing_aft", "core_rotor_drum", "compressor_rotor_1"}
     model["parts"] = [p for p in model["parts"] if p["name"] in keep]
     built = build_cad(model)
     parts = {p.name: p.shape for p in built}
-    casing = parts["outer_casing"]
-    b = casing.BoundingBox()
-    assert [b.xmin, b.xmax, b.ymin, b.ymax, b.zmin, b.zmax] == pytest.approx(
-        [-200, 200, -200, 200, 0, 800], abs=1e-5)
-    assert casing.Volume() > 0
+    casings = [parts[name] for name in ("outer_casing", "outer_casing_bypass", "outer_casing_aft")]
+    bounds = [casing.BoundingBox() for casing in casings]
+    assert min(b.xmin for b in bounds) == pytest.approx(-200, abs=1e-5)
+    assert max(b.xmax for b in bounds) == pytest.approx(200, abs=1e-5)
+    assert bounds[0].zmin == pytest.approx(0, abs=1e-5)
+    assert bounds[-1].zmax == pytest.approx(800, abs=1e-5)
+    for fore, aft, f_bounds, a_bounds in zip(casings, casings[1:], bounds, bounds[1:]):
+        assert f_bounds.zmax == pytest.approx(a_bounds.zmin, abs=1e-5)
+        assert fore.intersect(aft).Volume() == pytest.approx(0, abs=1e-5)
+    assert all(casing.Volume() > 0 for casing in casings)
     drum = parts["core_rotor_drum"]
     blade = parts["compressor_rotor_1_000"]
     assert blade.intersect(drum).Volume() > 0
     assert drum.isValid() and len(drum.Solids()) == 1
 
 
-def test_fan_has_a_thin_axial_band_and_does_not_extend_back_to_the_compressor():
+def test_reference_guided_wide_fan_and_disk_stay_ahead_of_the_compressor():
     pytest.importorskip("cadquery")
     model = compile_engine_geometry(recipe(), profile())
-    model["parts"] = [p for p in model["parts"] if p["name"] == "fan_rotor"]
-    model["parts"][0]["parameters"]["count"] = 2
-    bounds = build_cad(model)[0].shape.BoundingBox()
-    assert .045 < bounds.zlen / recipe()["length_mm"] < .060
-    assert bounds.zmax / recipe()["length_mm"] < .16
+    names = {"fan_rotor", "fan_disk", "compressor_rotor_1"}
+    model["parts"] = [p for p in model["parts"] if p["name"] in names]
+    fan = next(p for p in model["parts"] if p["name"] == "fan_rotor")
+    station = fan["parameters"]
+    assert station["root_chord"] / (station["tip_radius"] - station["root_radius"]) == pytest.approx(.704)
+    assert station["stagger_root_deg"] < station["stagger_mid_deg"] < station["stagger_tip_deg"]
+    for part in model["parts"]:
+        part["parameters"]["count"] = 2
+    bounds = {part.name: part.shape.BoundingBox() for part in build_cad(model)}
+    for name in ("fan_rotor_000", "fan_rotor_001", "fan_disk"):
+        assert 0 < bounds[name].zmin < bounds[name].zmax < bounds["compressor_rotor_1_000"].zmin
+
+
+def test_unmeasured_turbofan_opens_a_bypass_ahead_of_the_core_exit():
+    cq = pytest.importorskip("cadquery")
+    model = compile_engine_geometry(recipe())
+    names = {"inlet_lip", "outer_casing", "outer_casing_bypass", "bypass_nozzle",
+             "core_cowl", "exhaust_nozzle_outer", "outlet_centerbody"}
+    model["parts"] = [part for part in model["parts"] if part["name"] in names]
+    shapes = {part.name: part.shape for part in build_cad(model)}
+    lengths = {name: shape.BoundingBox() for name, shape in shapes.items()}
+    assert lengths["inlet_lip"].zmin == pytest.approx(0)
+    assert lengths["outer_casing"].xmax == pytest.approx(200)
+    assert lengths["bypass_nozzle"].zmax == pytest.approx(.61 * 800)
+    assert lengths["exhaust_nozzle_outer"].zmax == pytest.approx(800)
+    assert lengths["outlet_centerbody"].zmax == pytest.approx(.997 * 800)
+    # The bypass nozzle contains its thin outer lip and leaves an annular path
+    # outside the smaller, overlapping core casing at the same axial station.
+    bypass_station = .60 * 800
+    assert lengths["core_cowl"].zmin < bypass_station < lengths["core_cowl"].zmax
+    clear = cq.Vector(.61 * 200, 0, bypass_station)
+    assert all(not shape.isInside(clear, 1e-6) for shape in shapes.values())
+    # Separate casing sections touch only on a shared meridional projection.
+    for fore, aft in zip(("inlet_lip", "outer_casing", "outer_casing_bypass"),
+                         ("outer_casing", "outer_casing_bypass", "bypass_nozzle")):
+        assert lengths[fore].zmax == pytest.approx(lengths[aft].zmin)
+    assert lengths["core_cowl"].zmax == pytest.approx(lengths["exhaust_nozzle_outer"].zmin)
+    assert shapes["outlet_centerbody"].distance(shapes["exhaust_nozzle_outer"]) > 0
+
+
+def test_unmeasured_spinner_seats_on_the_disk_boss_and_keeps_the_fan_throat_clear():
+    model = compile_engine_geometry(recipe())
+    parts = {part["name"]: part for part in model["parts"]}
+    disk = parts["fan_disk"]
+    boss_face = disk["position"][2] - disk["parameters"]["hub_thickness"] / 2
+    spinner = parts["inlet_spinner"]["parameters"]["profile"]
+    shaft = parts["main_shaft"]
+    fan = parts["fan_rotor"]["parameters"]
+    spinner_face = max(z for _, z in spinner)
+    assert boss_face - spinner_face == pytest.approx(.008 * disk["parameters"]["rim_width"])
+    assert shaft["position"][2] == pytest.approx(spinner_face)
+    assert shaft["parameters"]["radius"] == pytest.approx(disk["parameters"]["bore_radius"])
+    assert fan["tip_radius"] < .854 * 200
+    assert "fan_stator" in parts
 
 
 def test_new_airfoil_operation_enforces_span_and_finite_geometric_parameters():

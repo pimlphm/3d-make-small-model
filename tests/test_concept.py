@@ -58,16 +58,18 @@ def test_circumferential_stage_confusion_uses_disclosed_minimum_without_rewritin
     assert corrections["compressor_blade_count"]["used"] == 16
     assert "not axial stage counts" in corrections["compressor_blade_count"]["reason"]
     cad = compile_concept_recipe(source)
-    rows = [p for p in cad["parts"] if p["operation"] == "airfoil_blade_row" and "rotor" in p["name"]]
-    assert all(p["parameters"]["count"] == 16 for p in rows if p["name"].startswith(("compressor", "turbine")))
+    rows = [p for p in cad["parts"]
+            if p["operation"] == "profiled_blade_row" and p["parameters"]["family"] in {"compressor", "turbine"}]
+    assert len(rows) == 6
+    assert all(p["parameters"]["count"] == 16 for p in rows)
 
 
 def test_complete_shells_and_disclosed_defaults_are_in_the_compiled_model():
     cad = compile_concept_recipe(recipe())
-    rows = [p for p in cad["parts"] if p["operation"] == "airfoil_blade_row"]
+    rows = [p for p in cad["parts"] if p["operation"] == "profiled_blade_row"]
     assert len([p for p in rows if p["name"].startswith("compressor_rotor_")]) == 4
     assert len([p for p in rows if p["name"].startswith("turbine_rotor_")]) == 2
-    assert all(p["parameters"]["count"] == 24 for p in rows if "rotor" in p["name"])
+    assert len(rows) == 7 and all(p["parameters"]["count"] == 24 for p in rows)
     assert {"outer_casing", "core_casing", "core_rotor_drum", "inlet_spinner", "inlet_lip"} <= {p["name"] for p in cad["parts"]}
     covers = [p for p in cad["parts"] if p["operation"] == "revolve"]
     assert len(covers) >= 4
@@ -94,6 +96,18 @@ def test_independent_fraction_inputs_compile_at_extremes():
         cad = compile_concept_recipe(source)
         assert cad["units"] == "mm"
         assert len(cad["parts"]) <= 96
+
+    crowded = recipe()
+    crowded.update(length_mm=40, diameter_mm=1200, compressor_stages=6, compressor_end_fraction=.34)
+    cad = compile_concept_recipe(crowded)
+    stators = {part["name"] for part in cad["parts"] if part["name"].startswith("compressor_stator_")}
+    rotors = [part for part in cad["parts"]
+              if part["operation"] == "profiled_blade_row" and part["parameters"]["family"] == "compressor"]
+    assert stators == {"compressor_stator_1"}
+    assert [part["position"][2] for part in rotors] == pytest.approx(np.linspace(8.8, 13.6, 6))
+    assert all(part["parameters"]["count"] == 24 for part in rotors)
+    disclosure = next(note for note in cad["assumptions"] if "Insufficient rotor spacing" in note)
+    assert "compressor_stator_2" in disclosure and "compressor_stator_6" in disclosure
 
 
 @pytest.mark.parametrize("kind,c,t", [("axial_compressor", 3, 0), ("axial_turbine", 0, 2)])

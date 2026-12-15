@@ -20,3 +20,5 @@ work/
 training-output/
 *.har
 *.log
+
+.venv-3dm/

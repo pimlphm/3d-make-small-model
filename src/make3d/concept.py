@@ -258,7 +258,7 @@ def export_concept_recipe(recipe: dict, output_dir: str | Path, profile: dict | 
     from .cad import export_cad
     expanded = expand_concept_recipe(recipe)
     cad = compile_concept_recipe(expanded["recipe"], profile=profile)
-    files = export_cad(cad, output_dir)
+    files = export_cad(cad, output_dir, part_steps=True)
     folder = Path(files["model_json"]).parent
     artifacts = {"semantic_recipe": ("semantic-recipe.json", expanded["recipe"]),
                  "axial_recipe": ("expanded-axial-recipe.json", expanded["axial_recipe"])}
@@ -270,6 +270,12 @@ def export_concept_recipe(recipe: dict, output_dir: str | Path, profile: dict | 
         _write_sidecar(path, payload)
         files[key] = str(path)
     profiled_backend = expanded["recipe"]["model_kind"] == "turbofan"
+    requested_rear = expanded["recipe"]["rear_ratio"]
+    effective_rear = profile["stations"][-1]["outer_radius"] if profile is not None else requested_rear
+    nozzle = next((part for part in cad["parts"] if part["name"] == "exhaust_nozzle_outer"), None)
+    if nozzle is not None:
+        terminal = max(z for _, z in nozzle["parameters"]["profile"])
+        effective_rear = max(r for r, z in nozzle["parameters"]["profile"] if z == terminal) / (expanded["recipe"]["diameter_mm"] / 2)
     receipt = {"tool": "semantic-machine-concept", "tool_version": 3 if profiled_backend else 1,
                "source_recipe_sha256": hashlib.sha256(_bytes(expanded["recipe"])).hexdigest(),
                "axial_recipe_sha256": hashlib.sha256(_bytes(expanded["axial_recipe"])).hexdigest(),
@@ -277,12 +283,12 @@ def export_concept_recipe(recipe: dict, output_dir: str | Path, profile: dict | 
                "corrections": expanded["corrections"], "procedural_defaults": expanded["defaults"],
                "preserved_observations": {key: expanded["recipe"][key] for key in
                    ("length_mm", "diameter_mm", "compressor_stages", "turbine_stages")},
-               "requested_rear_radius_ratio": expanded["recipe"]["rear_ratio"],
-               "effective_rear_radius_ratio": profile["stations"][-1]["outer_radius"] if profile is not None else expanded["recipe"]["rear_ratio"],
+               "requested_rear_radius_ratio": requested_rear,
+               "effective_rear_radius_ratio": effective_rear,
                "correction_scope": "Fallback semantic proportions; accepted image contours and measured blade centers override unmeasured proportion guesses.",
                "cad_postprocessing": ("Profiled engine geometry with full casing solids; viewer section controls do not remove exported material."
                                       if profiled_backend else "Covers and combustor walls changed from axial-tool visualization cutaways to full 360-degree solids with transparent GLB materials."),
-               "geometry_backend": "profiled-engine-v3" if profiled_backend else "legacy-axial-v1",
+               "geometry_backend": ("profiled-engine-v4" if nozzle is not None else "profiled-engine-v3") if profiled_backend else "legacy-axial-v1",
                "expanded_axial_recipe_role": "feasibility projection for fallback dimensions/positions; not the final geometry specification" if profiled_backend else "final axial geometry recipe",
                "measured_profile": "measured-sketch-profile.json" if profile is not None else None,
                "measured_profile_sha256": hashlib.sha256(_bytes(profile)).hexdigest() if profile is not None else None,

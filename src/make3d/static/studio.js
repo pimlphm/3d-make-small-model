@@ -1,8 +1,19 @@
 const $ = id => document.getElementById(id);
-let selectedFile, previewUrl, activeJob, startTime, timer, polling, modelReady = false;
+let selectedFile, previewUrl, activeJob, startTime, timer, polling;
+let isBusy = false;
+let sketchSubmission = false;
+let workspaceVersion = 0;
 let displayModel = () => {};
+let clearViewer = () => {};
 let highlightModel = () => {};
+let setTransientFrame = () => {};
 let conceptRecipe;
+import {rotorMotion} from './rotor-motion.js';
+import {mountStudies} from './rotor-studies.js';
+const studies = mountStudies($('rotor-studies'));
+let transientView, transientModule, runupView, runupModule;
+let machineInspector, machineInspectorModule, selectedParts = [];
+let handProfileView, handProfileModule;
 
 async function jsonFetch(url, options) {
   const response = await fetch(url, options);
@@ -18,13 +29,162 @@ function status(message, state = '') {
   $('progress').hidden = false; $('progress').className = `progress ${state}`;
   $('progress-label').textContent = message;
 }
+function runningLabel(message = '') {
+  if (/有限元|模态/.test(message)) return '计算动力学…';
+  if (/导出|构建|重建|生成概念装配/.test(message)) return '生成模型…';
+  if (/草图|图像|识别|图片/.test(message)) return '读取草图…';
+  return '建模中…';
+}
 function busy(value) {
-  $('generate').disabled = value || !modelReady; $('rebuild').disabled = value; $('rebuild-concept').disabled = value;
+  isBusy = value;
+  $('image').disabled = value; $('generate').disabled = value; $('rebuild').disabled = value; $('rebuild-concept').disabled = value;
   $('history').disabled = value;
+  $('machine-family').disabled = value;
+  $('create-machine').disabled = value;
+  $('apply-machine').disabled = value;
+  updateFamilyActions();
   if (value) {
     startTime = Date.now(); clearInterval(timer);
-    timer = setInterval(() => { $('progress-time').textContent = `已运行 ${Math.floor((Date.now() - startTime) / 1000)} 秒 · 任务正在本地执行`; }, 1000);
+    timer = setInterval(() => { $('progress-time').textContent = `${Math.floor((Date.now() - startTime) / 1000)} 秒`; }, 1000);
   } else { clearInterval(timer); $('progress-time').textContent = ''; }
+}
+import {closeDrawing,showDrawing} from '/static/drawings.js';
+function hideModelOutput() {
+  closeDrawing();
+  clearViewer();
+  selectedParts = [];
+  machineInspector?.clear();
+  $('machine-inspector').hidden = true;
+  $('parts-nav').hidden = true;
+  handProfileView?.clear();
+  $('hand-profile').hidden = true;
+  $('profile-nav').hidden = true;
+  studies.clear();
+  $('shaft-scale').hidden = true;
+  $('shaft-scale').querySelector('details').open = false;
+  $('upgrade-rotor').hidden = true;
+  transientView?.clear();
+  runupView?.clear();
+  $('transient-workspace').hidden = true;
+  $('steady-sweep').open = false;
+  $('steady-sweep').hidden = true;
+  $('runup-workspace').hidden = true;
+  conceptRecipe = undefined;
+  $('result-nav').hidden = true;
+  $('auto-fe').hidden = true;
+  $('result').hidden = true;
+  $('auto-fe-assumptions').open = false;
+  $('build-details').open = false;
+  $('extra-downloads').open = false;
+  $('viewport').querySelector('.view-more').open = false;
+  $('model-title').textContent = '三维视图';
+  $('empty-view').hidden = false;
+  $('viewport').classList.add('is-empty');
+  $('view-error').hidden = true;
+}
+function resetWorkspace() {
+  workspaceVersion += 1;
+  clearTimeout(polling);
+  activeJob = undefined;
+  selectedFile = undefined;
+  sketchSubmission = false;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
+  $('image').value = '';
+  $('machine-family').value = '';
+  updateFamilyActions();
+  $('sketch-preview').removeAttribute('src');
+  $('sketch-preview').hidden = true;
+  $('upload-label').hidden = false;
+  $('generate').hidden = true;
+  $('progress').hidden = true;
+  $('history').value = '';
+  hideModelOutput();
+  $('fe-workspace').hidden = true;
+  $('matrix-toggle').setAttribute('aria-expanded', 'false');
+  dynamicsStatus('');
+  busy(false);
+}
+function dynamicsStatus(text, state = '') {
+  const message = $('auto-fe-status');
+  message.textContent = text;
+  message.hidden = !text;
+  message.dataset.state = state;
+  $('auto-fe-result').hidden = state !== 'complete';
+}
+function showMesh(model) {
+  const preview = model.mesh_preview;
+  const figure = $('auto-fe-preview'); figure.hidden = true;
+  if (!preview?.points?.length || !preview.edges?.length) return;
+  const canvas = $('auto-fe-mesh');
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  const shaft = model.model_type === 'shaft-beam';
+  const projected = shaft ? preview.points.map((point, i) => [point[2], preview.point_parts?.[i] || 0])
+    : preview.points.map(([x,y,z]) => [(x - z) * Math.sqrt(3) / 2, -y + (x + z) / 2]);
+  const x = projected.map(point => point[0]), y = projected.map(point => point[1]);
+  const left = Math.min(...x), right = Math.max(...x), top = Math.min(...y), bottom = Math.max(...y);
+  const xScale = (canvas.width - 48) / (right - left);
+  const yScale = (canvas.height - 48) / (bottom - top);
+  const scale = shaft ? xScale : Math.min(xScale, yScale);
+  if (!Number.isFinite(scale)) return;
+  const points = projected.map(([px,py]) => [canvas.width / 2 + (px - (left + right) / 2) * scale,
+    canvas.height / 2 + (py - (top + bottom) / 2) * (shaft ? Math.min(64, yScale) : scale)]);
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = '#568478'; context.lineWidth = 1.25; context.beginPath();
+  for (const [i,j] of preview.edges) {
+    context.moveTo(...points[i]); context.lineTo(...points[j]);
+  }
+  context.stroke();
+  const supported = new Set(preview.support_nodes || []);
+  for (const [i, [px,py]] of points.entries()) {
+    context.beginPath(); context.arc(px, py, supported.has(i) ? 5 : 2, 0, 2 * Math.PI);
+    context.fillStyle = supported.has(i) ? '#a86823' : '#285f50'; context.fill();
+  }
+  const legend = shaft ? '轴线按部件分行，保留轴向位置' : '实体网格等轴投影';
+  canvas.setAttribute('aria-label', `${legend}，显示有限元节点和单元`);
+  $('auto-fe-legend').textContent = supported.size ? `${legend} · 橙色为假定支承节点` : legend;
+  figure.hidden = false;
+}
+function showDynamics(model) {
+  if (!model) {
+    dynamicsStatus('无动力学结果');
+    return;
+  }
+  if (model.status !== 'complete') {
+    dynamicsStatus(model.message || '当前装配未能生成概念有限元模型。', 'error');
+    return;
+  }
+  const types = {'shaft-beam':'轴系梁单元', 'solid-hex8':'八节点实体单元'};
+  const roles = model.rotor_parts;
+  const scope = roles ? ' · 计入 ' + roles.included_count + ' 件' + (roles.unresolved_count ? ' · ' + roles.unresolved_count + ' 件归属待核' : '') :
+    (model.model_type === 'shaft-beam' ? ' · 旧版光轴模型' : ' · 静止工况');
+  dynamicsStatus((types[model.model_type] || '有限元') + ' · 概念仿真' + scope, 'complete');
+  const metrics = $('auto-fe-metrics'); metrics.replaceChildren();
+  for (const [label, count] of [['节点', model.node_count], ['单元', model.element_count], ['自由度', model.dof_count]]) {
+    const metric = document.createElement('div');
+    const name = document.createElement('dt'); name.textContent = label;
+    const value = document.createElement('dd'); value.textContent = count;
+    metric.append(name, value); metrics.append(metric);
+  }
+  showMesh(model);
+  const modes = $('auto-fe-modes'); modes.replaceChildren();
+  if (model.modes_hz?.length) {
+    const title = document.createElement('h4'); title.textContent = '弹性模态频率';
+    const values = document.createElement('ol'); values.className = 'auto-fe-modes';
+    const hz = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 5});
+    for (const frequency of model.modes_hz) {
+      const item = document.createElement('li'); item.textContent = `${hz.format(frequency)} Hz`; values.append(item);
+    }
+    modes.append(title, values);
+  }
+  const downloads = $('auto-fe-files'); downloads.replaceChildren();
+  const labels = {model_npz:'矩阵、网格与振型 NPZ', report_json:'建模报告 JSON', parts_json:'零件去向 JSON', studies_csv:'转子数据 CSV', studies_json:'转子特性 JSON'};
+  for (const [key, href] of Object.entries(model.files || {})) {
+    const link = document.createElement('a'); link.href = href; link.download = '';
+    link.textContent = labels[key] || decodeURIComponent(href.split('/').at(-1)); downloads.append(link);
+  }
+  textList('auto-fe-notes', model.assumptions);
 }
 const familyLabels={fan_rotor:'风扇转子',spinner:'进气锥 / 轮毂',compressor_rotor:'压气机转子',compressor_stator:'压气机静子',
   combustor:'燃烧室',turbine_rotor:'涡轮转子',turbine_stator:'涡轮导向器',shaft:'轴系',bearing:'轴承 / 支承',
@@ -67,7 +227,7 @@ function showStructure(result) {
       }
       highlightModel(represented?.geometry_groups || []);
     };
-    const reset=()=>{$('structure-boxes').replaceChildren();highlightModel([]);};
+    const reset=()=>{$('structure-boxes').replaceChildren();highlightModel(selectedParts, true);};
     row.onmouseenter=focus;row.onfocus=focus;row.onmouseleave=reset;row.onblur=reset;
     $('structure-parts').append(row);
   }
@@ -78,30 +238,119 @@ function showStructure(result) {
   ]);
 }
 async function checkModel() {
+  const notice = $('model-status');
   try {
-    const model = await jsonFetch('/api/model'); modelReady = !!model.vision;
-    $('model-status').textContent = model.vision ? `${model.model} · 图片输入已就绪` : `${model.model} 尚未连接视觉投影器，无法读取草图。`;
-    $('model-status').classList.toggle('error', !modelReady);
-  } catch (error) { $('model-status').textContent = error.message; $('model-status').classList.add('error'); }
-  $('generate').disabled = !modelReady;
+    const model = await jsonFetch('/api/model');
+    notice.textContent = model.vision ? '' : '图片输入未就绪';
+    notice.hidden = Boolean(model.vision);
+  } catch (error) { notice.textContent = '图片输入未就绪'; notice.title = error.message; notice.hidden = false; }
 }
-async function history(selectLatest = false) {
+async function history() {
   const data = await jsonFetch('/api/jobs');
-  const selected = $('history').value; $('history').replaceChildren(new Option('选择已生成的模型', ''));
-  for (const job of data.jobs.filter(job => job.status === 'complete')) {
-    $('history').add(new Option(new Date(job.created * 1000).toLocaleString('zh-CN') + ' · ' + job.id.slice(0, 10), job.id));
+  const selected = $('history').value; $('history').replaceChildren(new Option('选择记录', ''));
+  for (const job of data.jobs.filter(job => ['complete', 'queued', 'running'].includes(job.status))) {
+    const name = new Date(job.created * 1000).toLocaleString('zh-CN', {dateStyle:'short', timeStyle:'medium'});
+    $('history').add(new Option(job.status === 'complete' ? name : name + ' · 建模中', job.id));
   }
   if (selected) $('history').value = selected;
-  if (selectLatest && data.jobs.length) {
-    const complete = data.jobs.find(job => job.status === 'complete');
-    if (complete) { $('history').value = complete.id; await loadJob(complete.id); }
-  }
 }
-async function showResult(result) {
+async function showResult(result, jobId, version) {
+  showDrawing(result,jobId,diameter=>{
+    if (!isBusy && activeJob===jobId) submit('/api/rebuild-radial',{parent_job:jobId,outer_diameter_mm:diameter});
+  });
+  $('result-nav').hidden = false;
+  $('auto-fe').hidden = false;
+  showDynamics(result.dynamics);
+  if (result.hand_profile) {
+    handProfileModule ??= import('/static/hand-profile.js');
+    handProfileModule.then(({mountHandProfile}) => {
+      if (workspaceVersion !== version) return;
+      handProfileView ??= mountHandProfile($('hand-profile'), {
+        onRebuild: dimensions => {
+          if (isBusy || !activeJob) return false;
+          return submit('/api/rebuild-profile', {...dimensions, parent_job: activeJob});
+        }
+      });
+      handProfileView.show(result);
+      if (location.hash === '#hand-profile') $('hand-profile').scrollIntoView({block:'start'});
+    }).catch(error => {
+      if (workspaceVersion !== version) return;
+      $('hand-profile').hidden = false;
+      $('hand-profile').textContent = `二维草图加载失败。${error.message}`;
+    });
+    $('profile-nav').hidden = false;
+  }
+  if (result.files?.bom) {
+    machineInspectorModule ??= import('/static/machine-inspector.js');
+    machineInspectorModule.then(async ({mountMachineInspector}) => {
+      if (workspaceVersion !== version) return;
+      machineInspector ??= mountMachineInspector($('machine-inspector'), {
+        onHighlight: names => {
+          selectedParts = names;
+          highlightModel(names, true);
+        }
+      });
+      await machineInspector.show(result);
+      if (workspaceVersion === version && location.hash === '#machine-inspector') {
+        $('machine-inspector').scrollIntoView({block:'start'});
+      }
+    }).catch(error => {
+      if (workspaceVersion !== version) return;
+      $('machine-inspector').hidden = false;
+      $('machine-inspector').textContent = `零件清单加载失败。${error.message}`;
+    });
+    $('parts-nav').hidden = false;
+  }
+  if (result.dynamics?.status === 'complete' && result.dynamics.model_type === 'shaft-beam') {
+    const machine = result.machine;
+    if (['disc_rotor','stepped_shaft'].includes(machine?.family)) {
+      const box = $('shaft-scale'), length = machine.dimensions_mm.length;
+      const basis = {'nominal-unscaled':'按比例估算 · 假定全长','specified-length':'已校准全长','dxf-units':'DXF 全长'};
+      box.querySelector('span').textContent = (basis[machine.scale_status] || '全长')+' '+Number(length.toPrecision(7))+' mm';
+      box.querySelector('details').hidden = machine.scale_status === 'dxf-units';
+      $('shaft-length').value = length;
+      box.hidden = false;
+    }
+    if(result.dynamics.analyses) {
+      studies.show(jobId,result.dynamics);
+    } else if (result.files.step && result.files.bom && result.files.glb) {
+      $('upgrade-rotor').hidden = false;
+    }
+    transientModule ??= import('/static/transient.js');
+    transientModule.then(async ({mountTransient}) => {
+      if (workspaceVersion !== version) return;
+      transientView ??= mountTransient($('transient-workspace'), {
+        onFrame: frame => setTransientFrame(frame), onClear: () => setTransientFrame(null)
+      });
+      await transientView.show(result.dynamics, {jobId});
+      if (workspaceVersion === version && location.hash === '#transient-workspace') {
+        $('transient-workspace').scrollIntoView({block:'start'});
+      }
+    }).catch(error => {
+      if (workspaceVersion !== version) return;
+      $('transient-workspace').hidden = false;
+      $('transient-workspace').textContent = `启停仿真视图加载失败。${error.message}`;
+    });
+    $('steady-sweep').hidden = false;
+    const fan = result.spec?.parts?.find(part => part.name === 'fan_rotor' &&
+      ['profiled_blade_row', 'airfoil_blade_row', 'blade_row'].includes(part.operation))?.parameters;
+    runupModule ??= import('/static/runup.js');
+    runupModule.then(({mountRunup}) => {
+      if (workspaceVersion !== version) return;
+      runupView ??= mountRunup($('runup-workspace'));
+      return runupView.show(result.dynamics, {jobId, fan:fan && {tip_radius_m:fan.tip_radius / 1000, blade_count:fan.count}});
+    }).catch(error => {
+      if (workspaceVersion !== version) return;
+      $('runup-workspace').hidden = false;
+      $('runup-workspace').textContent = `运行视图加载失败。${error.message}`;
+    });
+  }
   $('result').hidden = false;
-  $('model-title').textContent = (result.spec?.name || '三维装配').replaceAll('_', ' ');
-  $('part-count').textContent = `${result.spec?.parts?.length || 0} 个参数化部件组`;
-  $('part-count').hidden = false;
+  const kindTitles = {turbofan:'涡扇发动机', axial_compressor:'轴流压气机', axial_turbine:'轴流涡轮'};
+  $('model-title').textContent = result.metrics?.source === 'reference-template'
+    ? result.machine.family_label + ' · 示例'
+    : result.hand_profile ? '手绘零件' : result.machine?.family_label ||
+    kindTitles[result.recipe?.model_kind || result.structure_graph?.engine_kind] || (result.spec?.name || '三维装配').replaceAll('_', ' ');
   $('interpretation').textContent = result.metrics?.interpretation || '根据已编辑的模型参数重新构建。';
   textList('features', result.metrics?.observed_features);
   $('spec-editor').value = JSON.stringify(result.spec, null, 2);
@@ -114,8 +363,16 @@ async function showResult(result) {
         ? '按原图测得的机匣轮廓与级位置构建；完整外观和内部剖视可在上方切换。'
         : '继承原图轮廓，按所设尺寸与级数重建；修改后的级位置在记录中说明。')
       : '轴向概念装配：保留图纸尺寸和级数，未测得的轮廓与内部采用概念规则。')
-    : '通用草图试验结果：几何导出已通过，请核对尺寸、孔和装配关系。';
-  if (result.structure_graph) $('geometry-scope').textContent='发动机结构概念装配：请结合原图部件、推断标记和遗漏清单核对。';
+    : result.hand_profile
+      ? '三维实体随二维轮廓和厚度生成。可以核对轮廓、下载 DXF 或修改尺寸。'
+      : result.machine
+      ? '专用旋转机械概念装配。可在零件清单中查看独立实体、图纸标注和自动补全尺寸。'
+      : '参数化概念装配。可核对尺寸、孔和装配关系。';
+  if (result.structure_graph) {
+    $('geometry-scope').textContent = result.geometry_coverage?.structure_gate_axial_fallback
+      ? '按剖面生成的轴向概念装配。部件识别和仍未确认的结构见下方。'
+      : '发动机结构概念装配。部件识别与图像依据见下方。';
+  }
   showStructure(result);
   const assumptions = conceptRecipe ? [
     ...(result.recipe.assumptions || []),
@@ -130,76 +387,158 @@ async function showResult(result) {
     $('concept-turbine').value = conceptRecipe.turbine_stages;
   }
   $('downloads').replaceChildren();
+  const otherDownloads = $('downloads-more');
+  otherDownloads.replaceChildren();
   const labels = {step:'STEP',glb:'GLB',stl:'STL',model_json:'参数 JSON',bom:'部件清单',report:'验证报告',
     semantic_recipe:'图纸参数',measured_profile:'轮廓测量',profile_overlay:'原图测量对照',axial_recipe:'展开配方',constraint_receipt:'补全与约束记录',receipt:'生成记录',
-    structure_graph:'部件结构图',structure_gate:'未确认结构',structure_inference:'结构识别记录',geometry_coverage:'几何覆盖记录'};
+    structure_graph:'部件结构图',structure_gate:'未确认结构',structure_inference:'结构识别记录',geometry_coverage:'几何覆盖记录',
+    machine_recipe:'草图识别配方',machine_report:'尺寸与装配校核'};
   for (const [key, label] of Object.entries(labels)) {
     if (!result.files[key]) continue;
     const a = document.createElement('a'); a.textContent = label; a.href = result.files[key];
-    a.download = ''; $('downloads').append(a);
+    a.download = ''; (['step', 'glb', 'stl'].includes(key) ? $('downloads') : otherDownloads).append(a);
   }
+  $('extra-downloads').hidden = !otherDownloads.childElementCount;
   if (result.files.glb) {
-    try { await displayModel(result.files.glb,result.structure_graph || {}); }
-    catch (error) { $('view-error').textContent = '预览加载失败：' + error.message + '。可下载 STEP 或 GLB 文件继续查看。'; $('view-error').hidden = false; }
+    try { await displayModel(result.files.glb,result.structure_graph || {},result.dynamics,result.spec); }
+    catch (error) {
+      if (workspaceVersion !== version) return;
+      $('view-error').textContent = '预览加载失败：' + error.message + '。可下载 STEP 或 GLB 文件继续查看。';
+      $('view-error').hidden = false;
+    }
   }
 }
 async function loadJob(id) {
+  resetWorkspace();
+  const version = workspaceVersion;
+  if (!id) return;
   activeJob = id;
-  const job = await jsonFetch('/api/jobs/' + encodeURIComponent(id));
-  if (job.status === 'complete') { await showResult(job.result); return; }
-  if (job.status === 'failed') { status(job.message, 'failed'); return; }
-  activeJob = id; busy(true); poll();
+  $('history').value = id;
+  busy(true);
+  await poll(id, version);
 }
-async function poll() {
+function jobFailed(message) {
+  busy(false); status(message, 'failed');
+  dynamicsStatus('建模任务未完成。' + message, 'error');
+  $('generate').hidden = !(sketchSubmission && selectedFile);
+}
+async function poll(id, version) {
+  if (workspaceVersion !== version) return;
   clearTimeout(polling);
   try {
-    const job = await jsonFetch('/api/jobs/' + encodeURIComponent(activeJob)); status(job.message);
-    if (job.status === 'complete') { busy(false); status(job.message, 'done'); await showResult(job.result); await history(); $('history').value = activeJob; return; }
-    if (job.status === 'failed') { busy(false); status(job.message, 'failed'); return; }
-    polling = setTimeout(poll, 2000);
-  } catch (error) { busy(false); status(error.message, 'failed'); }
+    const job = await jsonFetch('/api/jobs/' + encodeURIComponent(id));
+    if (workspaceVersion !== version) return;
+    if (job.status === 'complete') {
+      $('progress').hidden = true;
+      await showResult(job.result, id, version);
+      if (workspaceVersion !== version) return;
+      busy(false);
+      await history().then(() => { if (workspaceVersion === version) $('history').value = id; }).catch(console.error);
+      return;
+    }
+    if (job.status === 'failed') { jobFailed(job.message); return; }
+    status(runningLabel(job.message));
+    polling = setTimeout(() => poll(id, version), 2000);
+  } catch (error) { if (workspaceVersion === version) jobFailed(error.message); }
 }
-async function submit(url, payload) {
-  busy(true); status('正在提交本地建模任务');
+async function submit(url, payload, version = ++workspaceVersion) {
+  if (workspaceVersion !== version) return;
+  sketchSubmission = url === '/api/jobs';
+  hideModelOutput();
+  $('history').value = '';
+  if (!isBusy) busy(true);
+  status('建模中…');
   try {
     const job = await jsonFetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
-    activeJob = job.id; poll();
-  } catch (error) { busy(false); status(error.message, 'failed'); }
+    if (workspaceVersion !== version) { history().catch(console.error); return; }
+    activeJob = job.id; poll(job.id, version);
+  } catch (error) { if (workspaceVersion === version) jobFailed(error.message); }
 }
 function selectFile(file) {
   if (!file) return false;
   selectedFile = undefined;
-  if (file.size > 10 * 1024 * 1024 || (file.type && !['image/png','image/jpeg'].includes(file.type))) {
-    status('请选择小于 10 MB 的 PNG 或 JPG 图片。', 'failed'); return false;
+  $('generate').hidden = true;
+  const dxf = /\.dxf$/i.test(file.name);
+  if (file.size > 10 * 1024 * 1024 || (!dxf && file.type && !['image/png','image/jpeg'].includes(file.type))) {
+    status('请选择不超过 10 MB 的 PNG、JPG 或轴系 DXF。', 'failed'); return false;
   }
   selectedFile = file;
-  if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = URL.createObjectURL(file);
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  if (dxf) {
+    $('sketch-preview').hidden=true; $('upload-label').hidden=false;
+    return true;
+  }
+  previewUrl = URL.createObjectURL(file);
   $('sketch-preview').src = previewUrl; $('sketch-preview').hidden = false; $('upload-label').hidden = true;
   return true;
 }
-$('image').addEventListener('change', () => selectFile($('image').files[0]));
+$('image').addEventListener('change', () => {
+  const file = $('image').files[0];
+  $('image').value = '';
+  if (!isBusy && selectFile(file)) submitSketch();
+});
 for (const eventName of ['dragenter','dragover']) $('dropzone').addEventListener(eventName, event => {
-  event.preventDefault(); $('dropzone').classList.add('dragging');
+  event.preventDefault(); if (!isBusy) $('dropzone').classList.add('dragging');
 });
 $('dropzone').addEventListener('dragleave', () => $('dropzone').classList.remove('dragging'));
 $('dropzone').addEventListener('drop', event => {
   event.preventDefault(); $('dropzone').classList.remove('dragging');
-  if (!selectFile(event.dataTransfer.files[0])) return;
-  const transfer = new DataTransfer(); transfer.items.add(selectedFile); $('image').files = transfer.files;
+  if (!isBusy && selectFile(event.dataTransfer.files[0])) submitSketch();
 });
 for (const eventName of ['dragover','drop']) window.addEventListener(eventName, event => {
   if ([...event.dataTransfer.types].includes('Files')) event.preventDefault();
 });
-$('sketch-form').addEventListener('submit', async event => {
-  event.preventDefault(); if (!selectedFile) return;
+function updateFamilyActions() {
+  const family=$('machine-family').value;
+  const imageSelected=selectedFile && !/\.dxf$/i.test(selectedFile.name);
+  $('create-machine').hidden=!family || Boolean(imageSelected);
+  $('apply-machine').hidden=!family || !imageSelected;
+}
+async function loadFamilies() {
+  const data=await jsonFetch('/api/machines');
+  for (const [id,name] of Object.entries(data.families)) {
+    $('machine-family').add(new Option(name,id));
+  }
+  $('family-chooser').hidden=false;
+}
+$('machine-family').addEventListener('change',updateFamilyActions);
+$('create-machine').addEventListener('click',()=>{
+  const family=$('machine-family').value;
+  if (!family || isBusy) return;
+  resetWorkspace();
+  submit('/api/machines',{family});
+});
+$('apply-machine').addEventListener('click',()=>submitSketch());
+async function submitSketch() {
+  if (!selectedFile || isBusy) return;
+  const file = selectedFile;
+  const version = ++workspaceVersion;
+  sketchSubmission = true;
+  $('generate').hidden = true;
+  busy(true); status('读取草图…');
   try {
     const image_base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader(); reader.onerror = reject;
-      reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.readAsDataURL(selectedFile);
+      const reader = new FileReader(); reader.onerror = () => reject(new Error('无法读取草图文件。'));
+      reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.readAsDataURL(file);
     });
-    await submit('/api/jobs', {image_base64, prompt:$('prompt').value, workflow:$('workflow').value});
-  } catch (error) { status(error.message, 'failed'); }
+    const dxf=/\.dxf$/i.test(file.name);
+    const family=$('machine-family').value;
+    await submit('/api/jobs', {image_base64, workflow:dxf?'shaft_dxf':'auto', ...(!dxf && family ? {family} : {})}, version);
+  } catch (error) { if (workspaceVersion === version) jobFailed(error.message); }
+}
+$('shaft-calibrate').addEventListener('submit', event=>{
+  event.preventDefault();
+  if (!isBusy && activeJob) submit('/api/rebuild-shaft',{parent_job:activeJob, length_mm:Number($('shaft-length').value)});
 });
+$('upgrade-rotor').onclick = () => {
+  if (!isBusy && activeJob) submit('/api/reanalyze-rotor',{parent_job:activeJob});
+};
+window.addEventListener('paste', event=>{
+  if (isBusy || event.target.closest?.('textarea,input,[contenteditable]')) return;
+  const file = [...(event.clipboardData?.files || [])].find(x=>['image/png','image/jpeg'].includes(x.type));
+  if(file && selectFile(file)) { event.preventDefault(); submitSketch(); }
+});
+$('sketch-form').addEventListener('submit', event => { event.preventDefault(); submitSketch(); });
 $('rebuild').addEventListener('click', async () => {
   try { await submit('/api/rebuild', {spec:JSON.parse($('spec-editor').value)}); }
   catch (error) { status('参数格式错误：' + error.message, 'failed'); }
@@ -213,14 +552,33 @@ $('concept-form').addEventListener('submit', async event => {
   const parent_job = $('history').value || activeJob;
   await submit('/api/rebuild-concept', {recipe, ...(parent_job ? {parent_job} : {})});
 });
-$('history').addEventListener('change', () => { if ($('history').value) loadJob($('history').value).catch(error => status(error.message, 'failed')); });
+$('history').addEventListener('change', () => loadJob($('history').value));
+$('matrix-toggle').addEventListener('click', () => {
+  const panel = $('fe-workspace');
+  panel.hidden = !panel.hidden;
+  $('matrix-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) {
+    const details = panel.querySelector('details');
+    if (details) details.open = true;
+    panel.scrollIntoView({block:'start'});
+  }
+});
+$('clear-workspace').addEventListener('click', () => {
+  resetWorkspace();
+  const url = new URL(location.href);
+  url.searchParams.delete('job');
+  url.hash = '';
+  window.history.replaceState(null, '', url);
+  window.dispatchEvent(new Event('make3d:clear'));
+  history().catch(console.error);
+});
 
 async function initViewer() {
   const THREE = await import('three');
   const {OrbitControls} = await import('/static/vendor/OrbitControls.js');
   const {GLTFLoader} = await import('/static/vendor/GLTFLoader.js');
   const {RoomEnvironment} = await import('/static/vendor/RoomEnvironment.js');
-  const {mergeVertices} = await import('/static/vendor/BufferGeometryUtils.js');
+  const {mergeVertices,toCreasedNormals} = await import('/static/vendor/BufferGeometryUtils.js');
   const host = $('viewport');
   const renderer = new THREE.WebGLRenderer({antialias:true, alpha:false});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(0xe9edf1);
@@ -232,6 +590,7 @@ async function initViewer() {
   const orthographic = new THREE.OrthographicCamera(-1,1,1,-1,.001,1e8);
   let camera = perspective, view = 'exterior', aspect = 1;
   const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+  controls.enabled = false;
   const room = new RoomEnvironment(), pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(room,.04).texture; room.dispose(); pmrem.dispose();
   scene.environmentIntensity = .75;
@@ -239,16 +598,26 @@ async function initViewer() {
   const key = new THREE.DirectionalLight(0xffffff,2); key.position.set(-2,4,3); scene.add(key);
   const fill = new THREE.DirectionalLight(0xdce7ff,.6); fill.position.set(3,1,-2); scene.add(fill);
   const grid = new THREE.GridHelper(2,16,0xc0c7d0,0xd8dee5); scene.add(grid);
+  grid.visible = false;
   grid.material.transparent = true; grid.material.opacity = .3;
-  let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1;
+  let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1, axialViewSign=1;
+  let responseOverlay, lastResponseFrame, rotor;
+  $('motion-play').addEventListener('playback', e=>{rotor?.playback(e.detail); invalidate();});
+  $('motion-play').onclick=()=> document.querySelector('.tv-play')?.click();
+  let needsFrame = true;
+  const invalidate = () => { needsFrame = true; };
+  controls.addEventListener('change', invalidate);
+  renderer.domElement.addEventListener('webglcontextrestored', invalidate);
   const clips = [new THREE.Plane(new THREE.Vector3(0,-1,0),0), new THREE.Plane(new THREE.Vector3(0,0,-1),0)];
   const applyCutaway = () => {
+    invalidate();
     for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
       mat.clippingPlanes = $('cutaway').checked && entry.shell ? (view === 'side' ? [clips[1]] : clips) : [];
       mat.clipIntersection = view !== 'side'; mat.clipShadows = true; mat.needsUpdate = true;
     }
   };
   const fit = () => {
+    invalidate();
     if (!root) return;
     root.updateMatrixWorld(true); fitPoints = [];
     for (const {mesh} of meshEntries) {
@@ -263,8 +632,8 @@ async function initViewer() {
     camera = ['side','front'].includes(view) ? orthographic : perspective;
     controls.object = camera;
     const direction = (view === 'side' ? new THREE.Vector3(0,0,1)
-      : view === 'front' ? new THREE.Vector3(inletDirection,0,0)
-      : new THREE.Vector3(inletDirection*1.35,.55,1.65)).normalize();
+      : view === 'front' ? new THREE.Vector3(axialViewSign*inletDirection,0,0)
+      : new THREE.Vector3(axialViewSign*inletDirection*(axialViewSign < 0 ? 3.6 : 1.35),.55,1.65)).normalize();
     const right = new THREE.Vector3().crossVectors(direction,camera.up).normalize();
     const up = new THREE.Vector3().crossVectors(right,direction).normalize();
     const tanY = Math.tan(THREE.MathUtils.degToRad(perspective.fov/2)), tanX = tanY*aspect;
@@ -291,16 +660,118 @@ async function initViewer() {
     applyCutaway(); fit();
   };
   $('explode').oninput = () => {
+    invalidate();
     const amount = Number($('explode').value) / 100;
+    rotor?.reset();
     for (const entry of meshEntries) entry.mesh.position.copy(entry.position).addScaledVector(entry.direction, amount * size * .7);
+    if (!amount && lastResponseFrame) setTransientFrame(lastResponseFrame);
   };
-  displayModel = async (url,reference={}) => {
+  const disposeModel = model => {
+    const resources = new Set();
+    scene.remove(model);
+    model.traverse(obj => {
+      if (!obj.isMesh) return;
+      resources.add(obj.geometry);
+      for (const material of [].concat(obj.material)) {
+        resources.add(material);
+        for (const value of Object.values(material)) if (value?.isTexture) resources.add(value);
+      }
+    });
+    for (const resource of resources) resource.dispose();
+  };
+  function removeResponseOverlay() {
+    $('transient-view-legend').hidden = true;
+    if (!responseOverlay) return;
+    root?.remove(responseOverlay.group);
+    responseOverlay.group.traverse(object => {
+      object.geometry?.dispose();
+      object.material?.dispose();
+    });
+    responseOverlay = undefined;
+  }
+  function createResponseOverlay(frame) {
+    const {nodes_m:nodes, mesh_parts:parts} = frame;
+    const group = new THREE.Group();
+    group.name = '仿真计算轴线';
+    const groups = new Map();
+    parts.forEach((part, index) => {
+      if (!groups.has(part)) groups.set(part, []);
+      groups.get(part).push(index);
+    });
+    const segments = [];
+    for (const indices of groups.values()) {
+      indices.sort((a,b) => nodes[a][2] - nodes[b][2]);
+      const geometry = new THREE.BufferGeometry().setFromPoints(indices.map(i => new THREE.Vector3(...nodes[i])));
+      const reference = new THREE.Line(geometry, new THREE.LineDashedMaterial({color:0x4d6069,
+        dashSize:size / 45, gapSize:size / 75, depthTest:false}));
+      reference.computeLineDistances(); reference.renderOrder = 98;
+      const axis = new THREE.Line(geometry.clone(), new THREE.LineBasicMaterial({color:0x0097ad, depthTest:false}));
+      axis.frustumCulled = false; axis.renderOrder = 99;
+      group.add(reference, axis);
+      segments.push({indices, positions:axis.geometry.getAttribute('position')});
+    }
+    const markers = new THREE.Points(new THREE.BufferGeometry().setFromPoints(nodes.map(node => new THREE.Vector3(...node))),
+      new THREE.PointsMaterial({color:0x21d1e4, size:3, sizeAttenuation:false, depthTest:false}));
+    markers.frustumCulled = false; markers.renderOrder = 100; group.add(markers);
+    const probe = new THREE.Points(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]),
+      new THREE.PointsMaterial({color:0xf9a62d, size:8, sizeAttenuation:false, depthTest:false}));
+    probe.frustumCulled = false; probe.renderOrder = 101; group.add(probe);
+    const peak = Number(frame.max_deflection_um);
+    const factor = Number.isFinite(peak) && peak > 0 ? Math.min(10000, Math.max(1, Math.round(size * .032 / (peak * 1e-6)))) : 1;
+    root.add(group);
+    return {group, nodes, factor, segments, probe, markers: markers.geometry.getAttribute('position')};
+  }
+  setTransientFrame = frame => {
+    invalidate();
+    lastResponseFrame = frame;
+    if (!frame) { rotor?.reset(); removeResponseOverlay(); return; }
+    if (!root || !Array.isArray(frame.nodes_m) || !frame.nodes_m.length) return;
+    if (responseOverlay?.nodes !== frame.nodes_m) {
+      removeResponseOverlay();
+      responseOverlay = createResponseOverlay(frame);
+    }
+    const {nodes, factor, segments, markers, probe} = responseOverlay;
+    const scale = factor * 1e-6;
+    if (!$('explode').valueAsNumber) rotor?.apply(frame,scale);
+    const write = (buffer, target, source) => {
+      const [x,y,z] = nodes[source];
+      buffer.setXYZ(target, x + frame.x_um[source] * scale, y + frame.y_um[source] * scale, z);
+    };
+    for (const {indices, positions} of segments) {
+      indices.forEach((source, target) => write(positions,target,source));
+      positions.needsUpdate = true;
+    }
+    nodes.forEach((_, index) => write(markers, index, index));
+    markers.needsUpdate = true;
+    const selected = frame.node_ids?.indexOf(frame.probe_node) ?? -1;
+    probe.visible = selected >= 0;
+    if (probe.visible) {
+      const position = probe.geometry.getAttribute('position');
+      write(position, 0, selected);
+      position.needsUpdate = true;
+    }
+    const probeLabel = rotor ? ' · 转动 1/100 速' : '';
+    $('transient-view-caption').textContent = `计算轴线 ×${factor.toLocaleString('zh-CN')} · ${frame.time_s.toFixed(3)} s · ${Math.round(frame.rpm)} rpm${probeLabel}`;
+    $('transient-view-legend').hidden = false;
+  };
+  clearViewer = () => {
+    modelVersion += 1;
+    setTransientFrame(null);
+    rotor?.dispose();
+    if (root) disposeModel(root);
+    root = undefined; rotor=undefined;
+    meshEntries = []; fitPoints = [];
+    grid.visible = false; controls.enabled = false;
+    $('explode').value = 0; $('cutaway').checked = false;
+  };
+  displayModel = async (url,reference={},dynamics,spec) => {
     const version = ++modelVersion; $('view-error').hidden = true;
     const gltf = await new GLTFLoader().loadAsync(url);
-    if (version !== modelVersion) return;
-    if (root) { scene.remove(root); root.traverse(obj => { if (obj.isMesh) { obj.geometry.dispose(); for (const m of [].concat(obj.material)) m.dispose(); } }); }
+    if (version !== modelVersion) { disposeModel(gltf.scene); return; }
+    if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
     root = gltf.scene;
     // CAD coordinates have a longitudinal Z axis; show this axis horizontally in the workspace.
+    axialViewSign=['radial_impeller','flange_disk','spur_gear'].includes(spec?.name) ? -1 : 1;
     inletDirection=reference.intake_side==='right'?1:-1;
     root.rotation.y = inletDirection===1?-Math.PI/2:Math.PI/2;
     scene.add(root); root.updateMatrixWorld(true);
@@ -317,11 +788,17 @@ async function initViewer() {
       // Convert world direction to the local frame without including parent translation.
       const worldRotation = obj.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
       direction.applyQuaternion(worldRotation);
-      let hierarchyName = '', ancestor = obj;
-      while (ancestor && ancestor !== root) { hierarchyName += ' '+ancestor.name; ancestor = ancestor.parent; }
-      const shell = /casing|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|cover/i.test(hierarchyName);
+      const names = [];
+      let ancestor = obj;
+      while (ancestor && ancestor !== root) { names.push(ancestor.name); ancestor = ancestor.parent; }
+      const hierarchyName = names.join(' ');
+      const shell = /casing|housing|volute|stator_frame|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|bypass_nozzle|cover|_scroll|crossflow_guide|cylinder_\d\d|joint_\d\d|_chest|exhaust_hood|bellmouth|compressor_neck|exhaust_neck/i.test(hierarchyName);
       // Weld triangulation duplicates before averaging render normals; CAD files retain their exact faces.
-      if (shell || /spinner|centerbody|drum|blade|rotor|stator/i.test(hierarchyName)) {
+      if (/shaft|disk|disc|_hub|_inner_race|_outer_race/i.test(hierarchyName)) {
+        const oldGeometry = obj.geometry;
+        obj.geometry=toCreasedNormals(oldGeometry,Math.PI/5);
+        if (obj.geometry!==oldGeometry) oldGeometry.dispose();
+      } else if (shell || /spinner|centerbody|drum|blade|rotor|stator/i.test(hierarchyName)) {
         const oldGeometry = obj.geometry;
         const smooth = oldGeometry.clone(); smooth.deleteAttribute('normal');
         obj.geometry = mergeVertices(smooth,1e-6); obj.geometry.computeVertexNormals();
@@ -330,24 +807,38 @@ async function initViewer() {
       // Preserve single-material meshes: an array with no geometry groups
       // makes three.js render no triangles for ordinary GLB primitives.
       obj.material=Array.isArray(obj.material) ? obj.material.map(material=>material.clone()) : obj.material.clone();
-      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,fullName:hierarchyName});
+      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,names,fullName:hierarchyName});
       for (const material of [].concat(obj.material)) {
         material.side = THREE.DoubleSide; material.envMapIntensity = .9;
         // GLTFLoader marks exports without NORMAL as flat; use the normals computed above.
         if (obj.geometry.hasAttribute('normal')) { material.flatShading = false; material.needsUpdate = true; }
       }
     });
+    rotor = rotorMotion(THREE,meshEntries,dynamics,spec);
     grid.scale.setScalar(size); grid.position.copy(center); grid.position.y = box.min.y - size * .02;
+    grid.visible = true; controls.enabled = true;
     $('explode').value = 0; $('cutaway').checked = view === 'section' || view === 'side';
+    host.classList.remove('is-empty');
     $('empty-view').hidden = true; applyCutaway(); fit();
+    highlightModel(selectedParts, true);
+    if (lastResponseFrame) setTransientFrame(lastResponseFrame);
   };
   const resize = () => { const width = host.clientWidth, height = host.clientHeight; renderer.setSize(width,height); aspect = width/height; perspective.aspect = aspect; perspective.updateProjectionMatrix(); fit(); };
   new ResizeObserver(resize).observe(host); resize();
   camera.position.set(2,1.5,2);
-  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene,camera); });
-  highlightModel = names => {
-    for (const entry of meshEntries) for (const material of [].concat(entry.mesh.material)) {
-      if (material.emissive) {material.emissive.setHex(names.some(name=>entry.fullName.includes(name))?0x195e76:0x000000);material.emissiveIntensity=.5;}
+  // Dense multi-stage GLBs should not render continuously at idle.
+  renderer.setAnimationLoop(() => {
+    controls.update();
+    if (needsFrame) { needsFrame=false; renderer.render(scene,camera); }
+  });
+  highlightModel = (names, exact = false) => {
+    invalidate();
+    const selected = new Set(names);
+    for (const entry of meshEntries) {
+      const active = exact ? entry.names.some(name => selected.has(name)) : names.some(name => entry.fullName.includes(name));
+      for (const material of [].concat(entry.mesh.material)) {
+        if (material.emissive) {material.emissive.setHex(active ? 0x195e76 : 0x000000);material.emissiveIntensity=.5;}
+      }
     }
   };
   // Explicit redraw also permits a reliable local preview capture in a background tab.
@@ -358,5 +849,8 @@ async function initViewer() {
 
 try { await initViewer(); }
 catch (error) { $('view-error').textContent = '三维预览无法启动：' + error.message + '。仍可生成和下载 CAD 文件。'; $('view-error').hidden = false; }
-await checkModel();
-await history(true).catch(error => status(error.message, 'failed'));
+await Promise.all([loadFamilies().catch(console.warn),checkModel(), history().catch(error => status(error.message, 'failed'))]);
+const requestedJob = new URLSearchParams(location.search).get('job');
+if (requestedJob && !isBusy && !activeJob && [...$('history').options].some(option => option.value === requestedJob)) {
+  await loadJob(requestedJob);
+}

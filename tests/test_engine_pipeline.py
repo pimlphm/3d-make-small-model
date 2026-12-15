@@ -11,6 +11,7 @@ from PIL import Image
 from make3d.engine_detail import build_structure_concept
 from make3d.engine_pipeline import build_engine_sketch
 from make3d.engine_structure import assess_structure, validate_structure_graph
+from make3d.sketch import build_sketch
 
 
 def component(identifier, family, *, status="observed", count=None, basis="unknown", unit="instances"):
@@ -50,7 +51,8 @@ def analysis(value):
             "skill_ids":["engine-evidence"],"weights_updated":False}
 
 
-def fake_export(spec, output):
+def fake_export(spec, output, *, part_steps=False):
+    assert part_steps
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     model=output/'model.json';model.write_text(json.dumps(spec),encoding='utf-8')
     glb=output/'model.glb';glb.write_bytes(b'controlled-test-export')
@@ -76,17 +78,63 @@ def test_oblique_boxes_do_not_turn_into_real_dimensions_or_silhouette_measuremen
 
 def test_count_units_drive_distinct_axial_rows_and_circumferential_instances():
     spec,coverage=build_structure_concept(graph())
-    rows=[p for p in spec['parts'] if p['operation']=='airfoil_blade_row']
-    fan=next(p for p in rows if p['name']=='fan_rotor')
-    compressors=[p for p in rows if p['name'].startswith('compressor_rotor_')]
-    turbines=[p for p in rows if p['name'].startswith('turbine_rotor_')]
-    assert fan['parameters']['count']==24
-    assert len(compressors)==3 and len(turbines)==2
-    assert all(p['parameters']['count']==20 for p in compressors)
-    assert all(p['parameters']['count']==24 for p in turbines)
-    ledger={p['parameter']:p for p in coverage['parameter_ledger']}
-    assert ledger['compressor_rotor_axial_rows']['used']==3
-    assert ledger['turbine_rotor_axial_rows']['used']==2
+    rows = {p['name']: p for p in spec['parts'] if p['operation'] == 'profiled_blade_row'}
+    assert set(rows) == {'fan_rotor', 'compressor_rotor_1', 'compressor_rotor_2', 'compressor_rotor_3',
+                         'turbine_rotor_1', 'turbine_rotor_2'}
+    fan = rows['fan_rotor']
+    assert fan['parameters']['family'] == 'fan' and fan['parameters']['count'] == 24
+    ledger = {p['parameter']: p for p in coverage['parameter_ledger']}
+    assert ledger['fan_circumferential_blades']['model_claims_exact_count'] is True
+    for family, stage_count, blade_count in [('compressor', 3, 36), ('turbine', 2, 24)]:
+        family_rows = [row for row in rows.values() if row['parameters']['family'] == family]
+        assert len(family_rows) == ledger[f'{family}_rotor_axial_rows']['used'] == stage_count
+        assert len({row['position'][2] for row in family_rows}) == stage_count
+        circumferential = ledger[f'{family}_rotor_circumferential_blades']
+        assert circumferential['used'] == blade_count and circumferential['model_claims_exact_count'] is False
+        assert all(row['parameters']['count'] == blade_count for row in family_rows)
+
+
+@pytest.mark.parametrize(("extended", "expected"), [(False, .39), (True, .73)])
+def test_finished_cowl_selects_an_exposed_core_or_installed_bypass_layout(extended, expected):
+    value = graph()
+    if extended:
+        next(part for part in value["components"] if part["family"] == "outer_casing")["axial_interval"] = [.03, .71]
+    spec, coverage = build_structure_concept(value)
+    parts = {part["name"]: part for part in spec["parts"]}
+    flow_end = parts["bypass_nozzle" if extended else "bypass_duct"]["parameters"]["profile"]
+    hot = parts["exhaust_casing"]["parameters"]["profile"]
+    hot_start = min(axial for _, axial in hot)
+    turbine_case = parts["core_casing_turbine"]["parameters"]["profile"]
+    assert max(axial for _, axial in flow_end) == pytest.approx(expected * 1000)
+    assert max(axial for _, axial in hot) == 1000
+    assert max(axial for _, axial in turbine_case) == pytest.approx(hot_start)
+    assert sorted(r for r, z in hot if z == hot_start) == pytest.approx(
+        sorted(r for r, z in turbine_case if z == max(point[1] for point in turbine_case)))
+    assert len({r for r, axial in hot if axial == 1000}) == 2
+    assert max(r for r, _ in hot) / 250 < .45
+    layout = next(row for row in coverage["parameter_ledger"] if row["parameter"] == "turbofan_installation")
+    assert layout["used"] == ("installed_separate_flow" if extended else "exposed_core")
+
+
+def test_labeled_cutaway_recovers_concept_without_claiming_unseen_stage_counts(tmp_path):
+    value = graph()
+    for part in value["components"]:
+        if part["family"] in {"fan_rotor", "compressor_rotor", "turbine_rotor"}:
+            part["status"] = "inferred"
+            part["count_range"] = []
+            part["count_basis"] = "unknown"
+    value["relations"][0]["status"] = "inferred"
+    value["components"] += [component("core", "core_casing"), component("exit", "exhaust_nozzle")]
+    recognition = analysis(value)
+    assert recognition["gate"]["can_generate_concept"] is False
+    with patch("make3d.engine_structure.analyze_engine_structure", return_value=recognition), \
+            patch("make3d.cad.export_cad", side_effect=fake_export):
+        with pytest.raises(ValueError, match="可见结构不足"):
+            build_engine_sketch(source(tmp_path), "", tmp_path / "unlabeled")
+        result = build_engine_sketch(source(tmp_path), "", tmp_path / "labeled", labeled_turbofan=True)
+    assert result["geometry_coverage"]["structure_gate_labeled_turbofan_fallback"]
+    assert not result["complete_reproduction_verified"]
+    assert "compressor_rotor" in result["structure_gate"]["inferred_component_families"]
 
 
 @pytest.mark.parametrize('count',[1,2,3])
@@ -128,7 +176,12 @@ def test_exact_auxiliary_instance_counts_and_coverage_are_preserved():
     value['components'].append(component('struts','strut',count=[4,4],basis='annotation'))
     spec,coverage=build_structure_concept(value)
     assert len([p for p in spec['parts'] if p['operation']=='pipe'])==2
-    assert len([p for p in spec['parts'] if p['name'].startswith('flange_') and p['operation']=='tube'])==2
+    interfaces = next(p for p in coverage['parameter_ledger'] if p['parameter'] == 'flange_interfaces')
+    assert interfaces['used'] == 2
+    for interface in interfaces['interfaces']:
+        members = {p['name']: p for p in spec['parts'] if p['name'] in interface['members']}
+        assert len(members) == 3
+        assert [p['operation'] for p in members.values()] == ['revolve', 'revolve', 'cylinder_row']
     assert next(p for p in spec['parts'] if p['name']=='frame_strut_front')['parameters']['count']==4
     for row in coverage['component_coverage']:
         if row['family'] in {'piping','flange','strut'}:
@@ -148,7 +201,7 @@ def test_auxiliary_exact_counts_outside_supported_detail_budget_are_not_changed(
 
 
 def test_each_proposed_component_is_linked_to_existing_geometry_or_explicitly_not_generated():
-    value=graph();value['components'][-1]=component('bearing','bearing')
+    value=graph();value['components'][-1]=component('bearing','bearing',count=[3,3],basis="annotation")
     spec,coverage=build_structure_concept(value)
     names={p['name'] for p in spec['parts']}
     proposals={p['id']:p for p in value['components']}
@@ -161,6 +214,49 @@ def test_each_proposed_component_is_linked_to_existing_geometry_or_explicitly_no
     assert 'bearing' in coverage['unrepresented_visible_components']
     assert any(p['operation']=='pipe' for p in spec['parts'])
     assert any(p['operation']=='cylinder_row' for p in spec['parts'])
+
+
+def test_observed_bearing_housing_uses_shaft_clearance_without_assigning_support():
+    value = graph()
+    value['components'][-1] = component('bearing', 'bearing', count=[1, 1], basis='annotation')
+    spec, coverage = build_structure_concept(value)
+    parts = {p['name']: p for p in spec['parts']}
+    detail = next(row for row in coverage['parameter_ledger'] if row['parameter'] == 'bearing_housings')
+    assert detail['used'] == detail['requested'] == 1
+    assert detail['exactly_measured'] is False and 'boundary conditions are unresolved' in detail['limitation']
+    ring, housing = (parts[name] for name in detail['details'][0]['members'])
+    shaft = parts['main_shaft']
+    assert ring['parameters']['inner_radius'] == shaft['parameters']['radius']
+    assert ring['parameters']['outer_radius'] < housing['parameters']['inner_radius']
+    assert ring['position'] == housing['position']
+    bearing = next(row for row in coverage['component_coverage'] if row['family'] == 'bearing')
+    assert bearing['count_range_satisfied'] is True
+    pytest.importorskip('cadquery')
+    from make3d.cad import build_cad
+    spec['parts'] = [shaft, ring, housing]
+    journal_body, ring_body, housing_body = (item.shape for item in build_cad(spec))
+    assert all(body.isValid() and body.Volume() > 0 for body in (journal_body, ring_body, housing_body))
+    assert journal_body.distance(ring_body) < 1e-6
+    assert journal_body.intersect(ring_body).Volume() == pytest.approx(0, abs=1e-6)
+    assert ring_body.distance(housing_body) > 0
+
+
+def test_flange_members_and_fasteners_seat_as_distinct_breps():
+    pytest.importorskip('cadquery')
+    from make3d.cad import build_cad
+
+    spec, coverage = build_structure_concept(graph())
+    interface = next(row for row in coverage['parameter_ledger'] if row['parameter'] == 'flange_interfaces')['interfaces'][0]
+    keep = {*interface['members'], interface['casing']}
+    spec['parts'] = [p for p in spec['parts'] if p['name'] in keep]
+    bodies = {part.name: part.shape for part in build_cad(spec)}
+    assert len(bodies) == 27
+    first, second, head_pattern = interface['members']
+    casing, front, rear, head = [bodies[name] for name in [interface['casing'], first, second, head_pattern + '_000']]
+    assert all(shape.isValid() and shape.Volume() > 0 for shape in bodies.values())
+    for one, two in ((casing, front), (casing, rear), (front, rear), (rear, head)):
+        assert one.distance(two) < 1e-6
+        assert one.intersect(two).Volume() == pytest.approx(0, abs=1e-5)
 
 
 def test_auxiliary_geometry_uses_real_closed_solids_for_a_bounded_subset():
@@ -223,6 +319,34 @@ def test_evidence_gate_denies_a_default_engine_when_no_visible_rotor_evidence_ex
     assert (tmp_path/'result/structure/structure-receipt.json').is_file()
 
 
+def test_automatic_workflow_uses_axial_concept_when_orthographic_structure_gate_is_blocked(tmp_path):
+    value = graph("orthographic_section")
+    value["components"] = [component("case", "outer_casing")]
+    value["relations"] = []
+    recognition = analysis(value)
+    assert recognition["gate"]["can_generate_concept"] is False
+    decision = {"workflow": "axial_assembly", "observed_features": ["Axial casing"],
+                "reason": "Orthographic engine section"}
+    legacy_result = {"status": "complete", "workflow": "axial_assembly", "spec": {"name": "AxialConcept"},
+                     "files": {}, "recipe": {"length_mm": 2400, "diameter_mm": 1200}}
+    image = source(tmp_path)
+    with patch("make3d.axial_sketch.classify_sketch", return_value=(decision, {})) as classify, \
+            patch("make3d.engine_structure.analyze_engine_structure", return_value=recognition), \
+            patch("make3d.axial_sketch.build_axial_sketch", return_value=legacy_result) as legacy:
+        result = build_sketch(image, "", tmp_path / "automatic")
+        with pytest.raises(ValueError):
+            build_sketch(image, "", tmp_path / "explicit", workflow="engine")
+
+    classify.assert_called_once()
+    legacy.assert_called_once()
+    saved = json.loads(Path(result["receipt"]).read_text(encoding="utf-8"))
+    assert saved["structure_gate"] == recognition["gate"]
+    assert saved["geometry_coverage"]["structure_gate_axial_fallback"] is True
+    assert saved["complete_reproduction_verified"] is False
+    assert saved["workflow_selection"]["decision"] == decision
+    assert (tmp_path / "explicit/structure/structure-receipt.json").is_file()
+
+
 def test_rejected_recognition_attempts_are_saved_without_generating_a_default_engine(tmp_path):
     error=RuntimeError('Rejected model count-unit proposal')
     error.attempts=[{'content':'raw rejected model response','validation_error':'wrong units'}]
@@ -236,3 +360,28 @@ def test_rejected_recognition_attempts_are_saved_without_generating_a_default_en
     assert stored['attempts']==error.attempts
     assert stored['generation_provenance']==error.generation_provenance
     assert stored['status']=='failed' and stored['weights_updated'] is False
+
+
+def test_short_cowl_side_view_ratios_are_evidence_only_when_unscaled(tmp_path):
+    from PIL import ImageDraw
+    image = Image.new("RGB", (500, 300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.polygon([(10, 20), (205, 20), (205, 105), (297, 107), (390, 81), (490, 81),
+                  (490, 219), (390, 219), (297, 193), (205, 195), (205, 280), (10, 280)], fill="gray")
+    path = tmp_path/"turbofan.png"
+    image.save(path)
+    value = graph()
+    value["intake_side"] = "left"
+    value["axis_xy"] = [.1, .5, .9, .5]
+    spec, coverage = build_structure_concept(value, image_path=path)
+    ratios = next(item for item in coverage["parameter_ledger"] if item["parameter"] == "projected_outline")
+    assert not ratios["exactly_measured"] and ratios["hot_case_radius_fraction"] > .5
+    assert coverage["preview_dimensions"]["diameter"] > 500
+    parts = {p["name"]: p for p in spec["parts"]}
+    assert "fan_stator" in parts and "cuts" in parts["fan_rotor"]
+    assert parts["fan_rotor"]["parameters"]["count"] == 24
+    assert parts["fan_rotor"]["parameters"]["tip_chord"] > parts["fan_rotor"]["parameters"]["root_chord"]
+    value["dimensions_mm"] = {"length": 1600, "diameter": 700}
+    spec, measured = build_structure_concept(value, image_path=path)
+    assert measured["preview_dimensions"] == value["dimensions_mm"]
+    assert not any(row["parameter"] == "projected_outline" for row in measured["parameter_ledger"])

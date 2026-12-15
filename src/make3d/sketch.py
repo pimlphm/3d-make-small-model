@@ -55,7 +55,7 @@ def vision_status(*, endpoint=None, model=DEFAULT_MODEL):
             "model_blob_sha256": sorted(set(re.findall(r"sha256[:-]([0-9a-f]{64})", reply.get("modelfile", ""))))}
 
 
-def prepare_image(path):
+def prepare_image(path, *, max_side=768):
     """Verify PNG/JPEG, cap decoded size and remove metadata before model input."""
     from PIL import Image, ImageOps
 
@@ -79,7 +79,7 @@ def prepare_image(path):
             else:
                 image = image.convert("RGB")
             original_dimensions = list(image.size)
-            image.thumbnail((768, 768))
+            image.thumbnail((max_side, max_side))
             buffer = io.BytesIO()
             image.save(buffer, format="PNG", optimize=True)
             encoded = buffer.getvalue()
@@ -101,7 +101,11 @@ def _schema():
     cad_schema["properties"]["parts"]["maxItems"] = MAX_PROPOSAL_PARTS
     cad_schema["properties"]["assumptions"].update(maxItems=MAX_PROPOSAL_ASSUMPTIONS)
     cad_schema["properties"]["assumptions"]["items"]["maxLength"] = 160
-    for branch in cad_schema["properties"]["parts"]["items"]["anyOf"]:
+    variants = cad_schema["properties"]["parts"]["items"]
+    # A traced profile must come from a raster fit; never request it from the language model.
+    variants["anyOf"] = [branch for branch in variants["anyOf"]
+                         if "profile_extrude" not in branch["properties"]["operation"]["enum"]]
+    for branch in variants["anyOf"]:
         for name, field in branch["properties"]["parameters"]["properties"].items():
             if name in {"profile", "polygon"}:
                 field["maxItems"] = MAX_PROPOSAL_POINTS
@@ -266,7 +270,13 @@ def build_sketch(image_path, prompt, out, *, progress=None, workflow="auto", **k
         return build_engine_sketch(image_path,prompt,out,progress=progress,**kwargs)
     if workflow == "cad":
         return build_cad_sketch(image_path, prompt, out, progress=progress, **kwargs)
-    raise ValueError("Sketch workflow must be auto, engine, cad or axial.")
+    if workflow == "profile":
+        from .hand_workflow import try_hand_profile
+        result = try_hand_profile(image_path, out, progress=progress)
+        if result is None:
+            raise ValueError("未找到可验证的单视图闭合轮廓。")
+        return result
+    raise ValueError("Sketch workflow must be auto, engine, cad, axial or profile.")
 
 
 def build_cad_sketch(image_path, prompt, out, *, progress=None, **kwargs):

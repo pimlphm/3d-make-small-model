@@ -10,3 +10,6 @@ examples/generated-engine/*.step binary
 
 # Preserve the upstream formatting of bundled third-party source files.
 src/make3d/static/vendor/** -whitespace
+
+*.cmd text eol=crlf
+*.dxf -text

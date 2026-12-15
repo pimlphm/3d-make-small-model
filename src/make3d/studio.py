@@ -2,8 +2,12 @@
 
 import base64
 import binascii
+import hashlib
 import json
 import mimetypes
+import os
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +15,7 @@ from pathlib import Path
 from threading import RLock
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
+from zipfile import BadZipFile
 
 from .sketch import DEFAULT_MODEL, MAX_IMAGE_BYTES, build_sketch, prepare_image, vision_status
 
@@ -22,20 +27,90 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
     jobs = {}
     lock = RLock()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="make3d-sketch")
+    from .fe_studio import FEWorkspace
+    fe_workspace = FEWorkspace(output_dir)
+    from .blade_studio import BladeWorkspace
+    blade_workspace = BladeWorkspace(output_dir)
+
+    def public_dynamics(job_root):
+        if job_root is None:
+            return None
+        folder = job_root / "dynamics"
+        report_path = folder / "dynamic-report.json"
+        matrix_path = folder / "dynamic-model.npz"
+        failure_path = folder / "dynamic-status.json"
+        if not folder.is_dir():
+            return None
+        try:
+            if failure_path.is_file():
+                failure = json.loads(failure_path.read_text(encoding="utf-8"))
+                if isinstance(failure.get("message"), str):
+                    return {"status": "failed", "message": failure["message"]}
+            if not report_path.is_file() or not matrix_path.is_file():
+                return {"status": "failed", "message": "有限元模型记录未完整保存，可查看已生成的三维装配。"}
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            if report.get("status") != "complete":
+                raise ValueError("Incomplete finite element report")
+        except (AttributeError, ValueError, OSError):
+            return {"status": "failed", "message": "无法读取有限元模型记录，可查看已生成的三维装配。"}
+        files = {"model_npz": matrix_path, "report_json": report_path}
+        if report.get("rotor_parts"):
+            files["parts_json"] = folder/"rotor-parts.json"
+            try:
+                parts = json.loads(files["parts_json"].read_bytes())
+                shafts = {p["cad_part"]:i for i,p in enumerate(report["components"])}
+                if parts["source_step_sha256"] == report["source_step_sha256"]:
+                    report["motion_groups"] = {
+                        row["group"]: {"shaft":shafts[row["shaft"]], "z":row.get("station_m"),
+                                       "beam":row["method"].startswith("distributed-")}
+                        for row in parts["solids"] if row["role"] == "rotating"}
+            except (KeyError, ValueError, TypeError, OSError):
+                report.pop("motion_groups", None)
+        if (report.get("analyses") or {}).get("studies", {}).get("status") == "complete":
+            files.update(studies_csv=folder/"studies.csv", studies_json=folder/"studies.json")
+        return {**report, "files": {key: "/artifacts/" + path.relative_to(output_dir).as_posix()
+                                     for key, path in files.items() if path.is_file()}}
 
     def public_result(receipt):
         files = {}
+        receipt_path = Path(receipt.get("receipt", "")).resolve()
+        job_root = receipt_path.parent if receipt_path.is_file() and receipt_path.is_relative_to(output_dir) else None
         for key, value in receipt.get("files", {}).items():
             if not isinstance(value, (str, Path)):
                 continue
             path = Path(value).resolve()
+            if not path.is_file() or not path.is_relative_to(output_dir):
+                # Historical receipts keep their original absolute paths. On
+                # migration, relocate only the uniquely matching job's tail;
+                # never require or copy from the old drive, or edit the receipt.
+                if job_root is None:
+                    continue
+                parts = Path(value).parts
+                matches = [index for index, part in enumerate(parts) if part == job_root.name]
+                if len(matches) != 1:
+                    continue
+                candidate = job_root.joinpath(*parts[matches[0]+1:]).resolve()
+                if not candidate.is_relative_to(job_root) or not candidate.is_file():
+                    continue
+                path = candidate
             if path.is_file() and path.is_relative_to(output_dir):
                 files[key] = "/artifacts/" + path.relative_to(output_dir).as_posix()
-        receipt_path = Path(receipt.get("receipt", "")).resolve()
         if receipt_path.is_file() and receipt_path.is_relative_to(output_dir):
             files["receipt"] = "/artifacts/" + receipt_path.relative_to(output_dir).as_posix()
-        return {"files": files, "spec": receipt.get("spec"), "metrics": receipt.get("metrics", {}),
-                "recipe": receipt.get("recipe"), "workflow": receipt.get("workflow"),
+        sheet=None
+        if job_root and (job_root/"drawing.json").is_file():
+            try:
+                cached=json.loads((job_root/"drawing.json").read_bytes())
+                paths={k: (output_dir/cached[k].removeprefix("/artifacts/")).resolve() for k in ("dxf","svg")}
+                if all(p.is_relative_to(job_root) and p.is_file() for p in paths.values()):
+                    sheet=cached
+                    files.update(engineering_dxf=sheet["dxf"],engineering_svg=sheet["svg"])
+            except (OSError,TypeError,ValueError,KeyError,AttributeError):
+                pass
+        return {"files": files, "drawing":sheet, "spec": receipt.get("spec"), "metrics": receipt.get("metrics", {}),
+                "dynamics": public_dynamics(job_root),
+                "recipe": receipt.get("recipe"), "workflow": receipt.get("workflow"), "machine": receipt.get("machine"),
+                "hand_profile": receipt.get("hand_profile"),
                 "procedural_tool": receipt.get("procedural_tool"), "parent_job": receipt.get("parent_job"),
                 "measured_profile": receipt.get("measured_profile"),
                 "profile_measurement": receipt.get("profile_measurement"),
@@ -59,20 +134,89 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         with lock:
             jobs[identifier].update(fields)
 
+    def build_dynamics(identifier, receipt):
+        job_dir = output_dir / identifier
+        receipt_path = job_dir / "sketch-receipt.json"
+        step = receipt.get("files", {}).get("step")
+        if not step or not receipt_path.is_file() or not Path(step).is_file():
+            return
+        update(identifier, message="实体已生成，正在组装有限元、计算模态与运行响应")
+        folder = job_dir / "dynamics"
+        environment = os.environ.copy()
+        environment.update({key: "1" for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")})
+        environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        command = [sys.executable, "-B", "-m", "make3d.sketch_dynamics", str(receipt_path), str(folder)]
+        try:
+            folder.mkdir(exist_ok=True)
+            with (folder / "worker-error.log").open("w", encoding="utf-8") as errors:
+                process = subprocess.run(command, env=environment, stdout=subprocess.DEVNULL, stderr=errors,
+                                         timeout=180, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if process.returncode == 0 and (folder / "dynamic-report.json").is_file():
+                return
+            failure_path = folder / "dynamic-error.json"
+            details = json.loads(failure_path.read_text(encoding="utf-8")) if failure_path.is_file() else {}
+            message = details.get("message") or "有限元计算未完成，请查看本地计算记录。"
+        except subprocess.TimeoutExpired:
+            message = "自动有限元网格或模态计算超出 180 秒，已保留生成的 CAD。"
+        except (AttributeError, OSError, ValueError):
+            message = "无法完成自动有限元计算，请查看本地计算记录。"
+        failure = {"status": "failed", "message": message}
+        try:
+            (folder / "dynamic-status.json").write_text(json.dumps(failure, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        return failure
+
+    def render_drawing(identifier, result, request):
+        from .engineering_drawing import drawing
+        folder=(output_dir/identifier).resolve()
+        if folder.parent!=output_dir:
+            raise ValueError("任务目录无效")
+        files={}
+        for name in ("glb","bom","step"):
+            href=result["files"].get(name,"")
+            path=(output_dir / href.removeprefix("/artifacts/")).resolve()
+            if not path.is_relative_to(folder) or not path.is_file():
+                raise ValueError("此任务缺少建模文件，请重新导入")
+            files[name]=path
+        meta,out=drawing({**result,"files":files},folder,group=request.get("group"),
+                         section=request.get("section",False),options=request.get("options"))
+        base="/artifacts/"+out.relative_to(output_dir).as_posix()+"/sheet."
+        return {**meta,"dxf":base+"dxf","svg":base+"svg"}
+
     def run(identifier, function):
         update(identifier, status="running")
         try:
             receipt = function(lambda message: update(identifier, message=message))
-            update(identifier, status="complete", message="已完成实体校验和导出", result=public_result(receipt))
+            failure = build_dynamics(identifier, receipt)
+            result = public_result(receipt)
+            if failure:
+                result["dynamics"] = failure
+            if result.get("spec") and {"bom","glb","step"} <= result["files"].keys():
+                update(identifier, message="生成二维工程图")
+                try:
+                    sheet = render_drawing(identifier, result, {})
+                    result.update(drawing=sheet)
+                    result["files"].update(engineering_dxf=sheet["dxf"],engineering_svg=sheet["svg"])
+                    record=output_dir/identifier/"drawing.json"
+                    record.write_text(json.dumps(sheet,ensure_ascii=False),encoding="utf8")
+                except Exception as exc:
+                    result["drawing_error"]=str(exc)
+            message = "已完成实体与有限元动力学模型" if (result["dynamics"] or {}).get("status") == "complete" else "已完成实体校验和导出"
+            update(identifier, status="complete", message=message, result=result)
         except Exception as error:
             update(identifier, status="failed", message=str(error))
 
     class StudioServer(ThreadingHTTPServer):
         daemon_threads = True
+        request_queue_size = 64
 
         def server_close(self):
             super().server_close()
             executor.shutdown(wait=False, cancel_futures=True)
+            fe_workspace.close()
+            blade_workspace.close()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -99,6 +243,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 return
             payload = target.read_bytes()
             content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if target.suffix == ".svg":
+                content_type = "image/svg+xml"
             if target.suffix == ".js":
                 content_type = "text/javascript; charset=utf-8"
             self.send_response(200)
@@ -108,6 +254,55 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             self.end_headers()
             self.wfile.write(payload)
 
+        def send_shaft_response(self, identifier, job, analysis):
+            result = job.get("result", {})
+            dynamics = result.get("dynamics") or {}
+            if dynamics.get("model_type") != "shaft-beam" or dynamics.get("status") != "complete":
+                self.respond(422, {"error": "当前任务没有可用于启停分析的轴系有限元模型。"})
+                return
+            machine = result.get("machine")
+            family = machine.get("family") if isinstance(machine, dict) else None
+            if not isinstance(family, str):
+                family = None
+            job_dir = output_dir / identifier
+            try:
+                matrix = (job_dir / "dynamics" / "dynamic-model.npz").resolve()
+                if not matrix.is_relative_to(job_dir):
+                    raise OSError("Matrix is outside the modeling job")
+                record = (dynamics.get("analyses") or {}).get(analysis)
+                saved = matrix.with_name(analysis+".json")
+                if record and record.get("status") == "failed":
+                    self.respond(422, {"error":record["message"]})
+                    return
+                if record and saved.is_file():
+                    data = json.loads(saved.read_bytes())
+                    digest = hashlib.sha256(matrix.read_bytes()).hexdigest()
+                    if data.get("source_model_sha256") != digest or record.get("source_model_sha256") != digest:
+                        raise ValueError("轴系矩阵与已保存结果不匹配，请重新导入。")
+                    probes = matrix.with_name("transient-probes.npz")
+                    if analysis == "transient" and probes.is_file():
+                        data["files"] = {"probes_npz":"/artifacts/" + probes.relative_to(output_dir).as_posix()}
+                elif analysis == "studies":
+                    from .rotor_studies import solve_rotor_studies
+                    data = solve_rotor_studies(matrix, result.get("spec"), machine_family=family)
+                elif analysis == "transient":
+                    from .sketch_transient import solve_transient
+                    probes = matrix.with_name("transient-probes.npz")
+                    data = solve_transient(matrix, result.get("spec"), probe_file=probes, machine_family=family)
+                    if probes.is_file():
+                        data = {**data, "files": {**data.get("files", {}),
+                            "probes_npz": "/artifacts/" + probes.relative_to(output_dir).as_posix()}}
+                else:
+                    from .sketch_runup import solve_runup
+                    data = solve_runup(matrix, result.get("spec"), machine_family=family)
+            except ValueError as error:
+                self.respond(422, {"error": str(error)})
+                return
+            except (OSError, BadZipFile, KeyError, TypeError, ImportError):
+                self.respond(422, {"error": "无法读取或求解此任务的轴系响应。"})
+                return
+            self.respond(200, data)
+
         def do_GET(self):
             if not self.safe_host():
                 self.respond(403, {"error": "Local host required"})
@@ -115,6 +310,10 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             path = urlparse(self.path).path
             if path in {"/", "/index.html"}:
                 self.send_file(static, "index.html")
+            elif path in {"/rotor", "/rotor/"}:
+                self.send_file(static, "rotor.html")
+            elif path in {"/test-runs", "/test-runs/"}:
+                self.send_file(static, "test-run.html")
             elif path.startswith("/static/"):
                 self.send_file(static, path.removeprefix("/static/"))
             elif path.startswith("/artifacts/"):
@@ -127,6 +326,15 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     self.respond(200, vision_status(endpoint=endpoint, model=model))
                 except (RuntimeError, ValueError) as error:
                     self.respond(503, {"error": str(error), "model": model, "vision": False})
+            elif path.startswith("/api/rotors/"):
+                result = blade_workspace.get(path)
+                self.respond(*(result or (404, {"error": "Unknown rotor-design route"})))
+            elif path.startswith("/api/fe/"):
+                result = fe_workspace.get(path)
+                self.respond(*(result or (404, {"error": "Unknown matrix-response route"})))
+            elif path == "/api/machines":
+                from .rotating_machines import MACHINE_FAMILIES
+                self.respond(200, {"families": MACHINE_FAMILIES})
             elif path == "/api/jobs":
                 with lock:
                     self.respond(200, {"jobs": [{key: value for key, value in job.items() if key != "result"}
@@ -134,46 +342,114 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             elif path == "/api/skills":
                 from .skillpack import list_engine_skills
                 self.respond(200,{"skills":list_engine_skills(),"weights_updated":False})
+            elif path == "/api/test-bench/replay":
+                if not (output_dir / "test-bench/replay.json").is_file():
+                    self.respond(404, {"error": "本机尚无可回放的实测台次。"})
+                    return
+                self.send_file(output_dir, "test-bench/replay.json")
             elif path.startswith("/api/jobs/"):
-                identifier = path.removeprefix("/api/jobs/")
+                identifier, separator, subroute = path.removeprefix("/api/jobs/").partition("/")
                 with lock:
                     job = jobs.get(identifier)
-                    self.respond(200 if job else 404, job or {"error": "Unknown job"})
+                    job = job.copy() if job else None
+                if not job or (separator and subroute not in {"runup", "transient", "studies"}):
+                    self.respond(404, {"error": "Unknown job"})
+                elif separator:
+                    self.send_shaft_response(identifier, job, subroute)
+                else:
+                    self.respond(200, job)
             else:
                 self.respond(404, {"error": "Unknown route"})
 
-        def body(self):
+        def body(self, maximum=15 * 1024 * 1024):
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                 raise ValueError("Use application/json.")
             size = int(self.headers.get("Content-Length", "0"))
-            if size <= 0 or size > 15 * 1024 * 1024:
-                raise ValueError("Request must be no larger than 15 MB.")
+            if size <= 0 or size > maximum:
+                raise ValueError(f"Request must be no larger than {maximum // 1024**2} MB.")
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise ValueError("Request body must be a JSON object.")
             return body
 
+        def discard_rejected_body(self):
+            # Closing a Windows TCP socket with unread POST bytes may reset it
+            # before the client receives our response. Drain only bounded requests,
+            # with a short timeout; no rejected body is parsed or persisted.
+            previous_timeout = self.connection.gettimeout()
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 24 * 1024**2:
+                    return
+                deadline = time.monotonic() + 2
+                while size and time.monotonic() < deadline:
+                    self.connection.settimeout(min(1, max(.01, deadline-time.monotonic())))
+                    chunk = self.rfile.read(min(size, 65536))
+                    if not chunk:
+                        break
+                    size -= len(chunk)
+            except (ValueError, OSError):
+                pass
+            finally:
+                self.connection.settimeout(previous_timeout)
+
         def do_POST(self):
             origin = self.headers.get("Origin")
             if not self.safe_host() or (origin and urlparse(origin).netloc != self.headers.get("Host")):
+                self.discard_rejected_body()
                 self.respond(403, {"error": "Same-origin local requests only"})
                 return
             path = urlparse(self.path).path
-            if path not in {"/api/jobs", "/api/rebuild", "/api/rebuild-concept"}:
+            if path=="/api/drawings":
+                try:
+                    body=self.body(maximum=16*1024)
+                    identifier=body.get("job")
+                    with lock:
+                        job=jobs.get(identifier) if isinstance(identifier,str) else None
+                    if not job or job.get("status")!="complete":
+                        raise ValueError("请先完成三维建模")
+                    sheet=render_drawing(identifier,job["result"],body)
+                    self.respond(200,sheet)
+                except (ValueError,KeyError,TypeError,OSError) as exc:
+                    self.respond(400,{"error":str(exc)})
+                except Exception as exc:
+                    self.respond(500,{"error":"工程图生成失败，"+str(exc)})
+                return
+            if path.startswith("/api/rotors/"):
+                try:
+                    result=blade_workspace.post(path,self.body(maximum=128*1024))
+                    self.respond(*(result or (404, {"error":"Unknown rotor-design route"})))
+                except (ValueError,TypeError,KeyError,OSError) as error:
+                    self.respond(400,{"error":str(error)})
+                return
+            if path.startswith("/api/fe/"):
+                try:
+                    result = fe_workspace.post(path, self.body(maximum=24 * 1024**2))
+                    self.respond(*(result or (404, {"error": "Unknown matrix-response route"})))
+                except (ValueError, TypeError, KeyError, OSError) as error:
+                    self.respond(400, {"error": str(error)})
+                return
+            if path not in {"/api/machines", "/api/rebuild-radial", "/api/jobs", "/api/rebuild", "/api/rebuild-concept", "/api/rebuild-profile", "/api/rebuild-shaft", "/api/reanalyze-rotor"}:
                 self.respond(404, {"error": "Unknown route"})
                 return
             try:
                 with lock:
-                    if any(job["status"] in {"queued", "running"} for job in jobs.values()):
-                        self.respond(409, {"error": "已有建模任务正在运行，请完成后再提交。"})
-                        return
-                    if len(jobs) >= 64:
-                        oldest = next(iter(jobs))
-                        jobs.pop(oldest)
+                    model_busy = any(job["status"] in {"queued", "running"} for job in jobs.values())
+                if model_busy:
+                    self.discard_rejected_body()
+                    self.respond(409, {"error": "已有建模任务正在运行，请完成后再提交。"})
+                    return
                 body = self.body()
                 identifier = uuid4().hex
                 job_dir = output_dir / identifier
-                if path == "/api/jobs":
+                if path == "/api/machines":
+                    from .machine_sketch import build_machine_template
+                    from .rotating_machines import MACHINE_FAMILIES
+                    family = body.get("family")
+                    if not isinstance(family,str) or family not in MACHINE_FAMILIES or set(body)!={"family"}:
+                        raise ValueError("请选择机型库中的一种设备。")
+                    function = lambda progress: build_machine_template(family, job_dir, progress=progress)
+                elif path == "/api/jobs":
                     prompt = body.get("prompt", "")
                     if not isinstance(prompt, str) or len(prompt) > 8000:
                         raise ValueError("Drawing instructions must be at most 8000 characters.")
@@ -186,15 +462,122 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                         raise ValueError("Invalid image encoding.") from error
                     if not data or len(data) > MAX_IMAGE_BYTES:
                         raise ValueError("Upload a PNG or JPEG image no larger than 10 MB.")
-                    job_dir.mkdir()
-                    image_path = job_dir / "uploaded-sketch"
-                    image_path.write_bytes(data)
-                    prepare_image(image_path)
                     workflow=body.get('workflow','auto')
-                    if workflow not in {'auto','engine','axial','cad'}:
-                        raise ValueError('Unsupported sketch workflow')
-                    function = lambda progress: build_sketch(image_path, prompt, job_dir,
-                                                              progress=progress, endpoint=endpoint, model=model,workflow=workflow)
+                    if workflow == "shaft_dxf":
+                        from .shaft_dxf import build_shaft_dxf
+                        if b"SECTION" not in data[:4096] or b"\0" in data:
+                            raise ValueError("请选择文本格式的轴系 DXF。")
+                        job_dir.mkdir()
+                        drawing = job_dir / "source.dxf"
+                        drawing.write_bytes(data)
+                        function = lambda progress: build_shaft_dxf(drawing, job_dir, progress=progress)
+                    else:
+                        family = body.get("family")
+                        from .rotating_machines import MACHINE_FAMILIES
+                        if family is not None and (not isinstance(family,str) or family not in MACHINE_FAMILIES or workflow!="auto"):
+                            raise ValueError("请选择有效的旋转机械类型。")
+                        if workflow not in {'auto','engine','axial','cad','profile'}:
+                            raise ValueError('Unsupported sketch workflow')
+                        if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")):
+                            raise ValueError("请选择有效的 PNG 或 JPEG 图片。")
+                        job_dir.mkdir()
+                        image_path = job_dir / "uploaded-sketch"
+                        image_path.write_bytes(data)
+                        prepare_image(image_path)
+                        if family is not None:
+                            from .machine_sketch import build_rotating_sketch
+                            function = lambda progress: build_rotating_sketch(image_path,prompt,job_dir,family=family,
+                                                                          progress=progress,endpoint=endpoint,model=model)
+                        else:
+                            function = lambda progress: build_sketch(image_path, prompt, job_dir,
+                                                                      progress=progress, endpoint=endpoint, model=model,workflow=workflow)
+                elif path == "/api/rebuild-radial":
+                    parent_id=body.get("parent_job")
+                    diameter=body.get("outer_diameter_mm")
+                    if not isinstance(parent_id,str) or type(diameter) not in (int,float) or not 5<=diameter<=10000:
+                        raise ValueError("请指定 5 到 10000 mm 的外径")
+                    with lock:
+                        parent=jobs.get(parent_id) or {}
+                    profile=(((parent.get("result") or {}).get("machine") or {}).get("radial_profile"))
+                    parent_dir=(output_dir/parent_id).resolve()
+                    original=(parent_dir/"uploaded-sketch").resolve()
+                    if (parent.get("status")!="complete" or not profile or parent_dir.parent!=output_dir
+                            or original.parent!=parent_dir or not original.is_file()):
+                        raise ValueError("未找到可校准的正视轮廓")
+                    job_dir.mkdir()
+                    def function(progress):
+                        from .radial_profile import build_radial_sketch
+                        source=job_dir/"uploaded-sketch"
+                        source.write_bytes(original.read_bytes())
+                        receipt=build_radial_sketch(source,job_dir,profile=profile,outer_diameter_mm=diameter,progress=progress)
+                        receipt["parent_job"]=parent_id
+                        (job_dir/"sketch-receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,allow_nan=False),encoding="utf8")
+                        return receipt
+                elif path in {"/api/rebuild-shaft", "/api/reanalyze-rotor"}:
+                    parent_id = body.get("parent_job")
+                    if not isinstance(parent_id,str):
+                        raise ValueError("请选择已有轴系。")
+                    with lock:
+                        parent = jobs.get(parent_id) or {}
+                        previous = parent.get("result") or {}
+                    parent_dir = (output_dir/parent_id).resolve()
+                    if (parent.get("status") != "complete" or parent_dir.parent != output_dir or
+                            (previous.get("dynamics") or {}).get("model_type") != "shaft-beam"):
+                        raise ValueError("没有可重算的轴系模型。")
+                    if path == "/api/rebuild-shaft":
+                        length = body.get("length_mm")
+                        if (type(length) not in (int,float) or not 1 <= length <= 20000 or
+                            (previous.get("machine") or {}).get("radial_profile") or
+                            (previous.get("machine") or {}).get("scale_status") not in ("specified-length","nominal-unscaled")):
+                            raise ValueError("请指定有效的全长。")
+                        original = (parent_dir/"uploaded-sketch").resolve()
+                        if not original.is_file() or original.parent != parent_dir:
+                            raise ValueError("未找到原始草图。")
+                    job_dir.mkdir()
+                    def function(progress):
+                        receipt_path = job_dir/"sketch-receipt.json"
+                        if path == "/api/rebuild-shaft":
+                            from .shaft_profile import build_shaft_sketch
+                            source = job_dir/"uploaded-sketch"
+                            source.write_bytes(original.read_bytes())
+                            receipt = build_shaft_sketch(source, job_dir, overall_length_mm=length, progress=progress)
+                        else:
+                            # Create a distinct calculation record. Old CAD and old
+                            # analysis files remain unchanged and are never replaced.
+                            progress("正在读取已验证的装配与惯量")
+                            files = {}
+                            for key, href in previous["files"].items():
+                                if key == "receipt":
+                                    continue
+                                target = (output_dir/href.removeprefix("/artifacts/")).resolve()
+                                if target.is_file() and target.is_relative_to(output_dir):
+                                    files[key] = str(target)
+                            if not {"step","bom","glb"}.issubset(files):
+                                raise ValueError("历史装配缺少分件或几何数据。")
+                            expected = previous["dynamics"].get("source_step_sha256")
+                            if expected and hashlib.sha256(Path(files["step"]).read_bytes()).hexdigest() != expected:
+                                raise ValueError("历史 STEP 与原建模记录不匹配。")
+                            receipt = {k:v for k,v in previous.items() if k not in {"dynamics","files"}}
+                            receipt.update(status="complete", files=files, receipt=str(receipt_path))
+                        receipt["parent_job"] = parent_id
+                        receipt_path.write_text(json.dumps(receipt, ensure_ascii=False, allow_nan=False),encoding="utf-8")
+                        return receipt
+                elif path == "/api/rebuild-profile":
+                    from .hand_workflow import profile_dimensions, rebuild_hand_profile
+                    width, thickness = profile_dimensions(body.get("width_mm"), body.get("thickness_mm"))
+                    parent_job = body.get("parent_job")
+                    if not isinstance(parent_job, str):
+                        raise ValueError("缺少二维草图的建模任务。")
+                    with lock:
+                        parent = jobs.get(parent_job, {})
+                        if parent.get("status") != "complete" or not parent.get("result", {}).get("hand_profile"):
+                            raise ValueError("没有找到可重建的二维草图。")
+                    parent_dir = (output_dir / parent_job).resolve()
+                    if not parent_dir.is_relative_to(output_dir):
+                        raise ValueError("二维草图目录超出工作台范围。")
+                    job_dir.mkdir()
+                    function = lambda progress: rebuild_hand_profile(parent_dir, job_dir, width_mm=width,
+                                                                      thickness_mm=thickness, progress=progress)
                 elif path == "/api/rebuild-concept":
                     from .concept import (compile_concept_recipe, expand_concept_recipe,
                                           export_concept_recipe, validate_concept_recipe)
@@ -248,7 +631,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
 
                     def function(progress):
                         progress("正在根据编辑后的参数重新构建实体")
-                        files = export_cad(spec, job_dir / "model")
+                        files = export_cad(spec, job_dir / "model", part_steps=True)
                         receipt_path = job_dir / "sketch-receipt.json"
                         receipt = {"status": "complete", "spec": spec, "files": files,
                                    "metrics": {"source": "user-edited-parameters", "weights_updated": False},
@@ -263,6 +646,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     if any(item["status"] in {"queued", "running"} for item in jobs.values()):
                         self.respond(409, {"error": "A modeling job is already running."})
                         return
+                    if len(jobs) >= 64:
+                        jobs.pop(next(iter(jobs)))
                     jobs[identifier] = job
                     executor.submit(run, identifier, function)
                 self.respond(202, {"id": identifier, "status": "queued"})

@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "make3d-small-model"
-version = "0.3.0"
-description = "Local 9B model integration for validated 3D scenes, open task environments and distillation."
+version = "0.4.0"
+description = "Sketch to 3D CAD, editable DXF, and rotor dynamics for rotating machinery."
 requires-python = ">=3.11"
 license = {text = "MIT"}
 dependencies = ["gymnasium>=1.0,<2", "trimesh>=4.5,<6", "numpy>=1.26,<3"]
 
 [project.optional-dependencies]
-cad = ["cadquery>=2.8,<3", "Pillow>=11,<13", "scipy>=1.13,<2"]
+cad = ["cadquery>=2.8,<3", "Pillow>=11,<13", "scipy>=1.13,<2", "ezdxf>=1.3,<2"]
 
 [project.scripts]
 make3d = "make3d.cli:main"

@@ -16,12 +16,14 @@ import re
 import shutil
 import tempfile
 from typing import Any
+from zipfile import ZIP_DEFLATED, ZipFile
 
 NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
 MAX_PARTS = 96
 MAX_SOLIDS = 1200
 MAX_DIMENSION = 20000.0
-ARRAY_OPERATIONS = ("blade_row", "airfoil_blade_row", "cylinder_row")
+ARRAY_OPERATIONS = ("blade_row", "airfoil_blade_row", "cylinder_row", "profiled_blade_row", "radial_blade_row")
+AERO_OPERATIONS = {"profiled_blade", "profiled_blade_row", "aero_blisk", "aero_disk", "radial_blade_row"}
 
 
 def _number_schema(low: float, high: float) -> dict:
@@ -71,6 +73,22 @@ PARAMETER_SCHEMAS = {
                           "sweep": _number_schema(-MAX_DIMENSION, MAX_DIMENSION),
                           "count": {"type": "integer", "minimum": 2, "maximum": 120}}),
 }
+
+# New smooth constructions are explicit operations: historical airfoil recipes
+# retain their original numerical convention and geometry.
+from .blade_geometry import BLADE_FIELDS, BLISK_FIELDS
+from .profile_geometry import HOLES_SCHEMA, LOOP_SCHEMA, validate_profile
+PARAMETER_SCHEMAS.update({
+    "profiled_blade": _params(BLADE_FIELDS),
+    "profiled_blade_row": _params({**BLADE_FIELDS, "count": {"type": "integer", "minimum": 2, "maximum": 64}}),
+    "radial_blade_row": _params({"count": {"type": "integer", "minimum": 3, "maximum": 32},
+                                 "root_radius": _POSITIVE, "tip_radius": _POSITIVE,
+                                 "centerline_deg": _vector_schema(7, -180, 180),
+                                 "sector_width_deg": _vector_schema(7, .01, 120)}),
+    "aero_blisk": _params(BLISK_FIELDS),
+    "aero_disk": _params(BLISK_FIELDS),
+    "profile_extrude": _params({"outer": LOOP_SCHEMA, "holes": HOLES_SCHEMA, "height": _POSITIVE}),
+})
 
 CUTTER_SCHEMA = {"anyOf": [
     {"type": "object", "additionalProperties": False,
@@ -189,6 +207,8 @@ def validate_cad(spec: Any) -> dict:
             raise ValueError(f"Incorrect parameters for {operation}")
         p = {}
         for key, value in parameters.items():
+            if key in {"outer", "holes"}:
+                continue
             if key == "path":
                 if not isinstance(value, list) or not 2 <= len(value) <= 24:
                     raise ValueError("Pipe path must contain 2..24 three-dimensional points")
@@ -197,15 +217,32 @@ def validate_cad(spec: Any) -> dict:
                     raise ValueError("Pipe path must contain distinct stations separated by more than 0.01 mm")
             elif key == "size":
                 p[key] = _vector(value, 3, 0.01, MAX_DIMENSION, key)
+            elif key in {"centerline_deg", "sector_width_deg"}:
+                field = PARAMETER_SCHEMAS[operation]["properties"][key]
+                p[key] = _vector(value, field["minItems"], field["items"]["minimum"], field["items"]["maximum"], key)
             elif key in ("profile", "polygon"):
                 p[key] = _polygon(value, key, radial=key == "profile")
             elif key == "count":
-                if isinstance(value, bool) or not isinstance(value, int) or not 2 <= value <= 120:
-                    raise ValueError("array count must be an integer in [2, 120]")
+                bounds = PARAMETER_SCHEMAS[operation]["properties"][key]
+                if isinstance(value, bool) or not isinstance(value, int) or not bounds["minimum"] <= value <= bounds["maximum"]:
+                    raise ValueError("array count must be an integer within the operation's declared budget")
                 p[key] = value
             else:
                 field_schema = PARAMETER_SCHEMAS[operation]["properties"][key]
-                p[key] = _number(value, field_schema["minimum"], field_schema["maximum"], key)
+                if field_schema.get("type") == "string":
+                    if not isinstance(value, str) or value not in field_schema["enum"]:
+                        raise ValueError(f"Unsupported {key} in {operation}")
+                    p[key] = value
+                else:
+                    p[key] = _number(value, field_schema["minimum"], field_schema["maximum"], key)
+        if operation == "profile_extrude":
+            p["outer"], p["holes"] = validate_profile(parameters["outer"], parameters["holes"])
+        if operation == "radial_blade_row":
+            if p["root_radius"] >= p["tip_radius"] or max(p["sector_width_deg"])*p["count"] >= 360:
+                raise ValueError("Radial blades require a positive span and clearance between sectors.")
+        if operation in {"profiled_blade", "profiled_blade_row", "aero_blisk", "aero_disk"}:
+            from .blade_geometry import validate_geometry
+            validate_geometry(p, blisk=operation in {"aero_blisk", "aero_disk"})
         if operation == "tube" and p["inner_radius"] >= p["outer_radius"]:
             raise ValueError("tube inner_radius must be smaller than outer_radius")
         if operation == "cone" and max(p["radius_bottom"], p["radius_top"]) <= 0:
@@ -222,7 +259,7 @@ def validate_cad(spec: Any) -> dict:
             if operation == "airfoil_blade_row" and max(p["root_chord"], p["tip_chord"]) > (p["tip_radius"] - p["root_radius"]) * 5:
                 raise ValueError("airfoil chord exceeds five times the radial span")
         count = p["count"] if operation in ARRAY_OPERATIONS else 1
-        budget += count
+        budget += p["count"] + 1 if operation == "aero_blisk" else count
         if budget > MAX_SOLIDS:
             raise ValueError(f"Expanded solid budget exceeds {MAX_SOLIDS}")
         for index in range(count):
@@ -263,6 +300,8 @@ class BuiltPart:
     operation: str
     shape: Any
     color: list[float]
+    geometry_metadata: dict | None = None
+    volume_integration: dict | None = None
 
 
 def _blade(cq, p):
@@ -283,6 +322,31 @@ def _blade(cq, p):
     return cq.Solid.makeLoft(wires, ruled=False)
 
 
+def airfoil_section_coordinates(p, t):
+    """Design-section control points shared by CAD lofts and 2D drawings."""
+    samples = [(.5 - .5 * math.cos(math.pi * i / 20)) for i in range(21)]
+    radius = p["root_radius"] + t * (p["tip_radius"] - p["root_radius"])
+    chord = p["root_chord"] + (p["tip_chord"] - p["root_chord"]) * t
+    angle = math.radians(p["stagger_root_deg"] + (p["stagger_tip_deg"] - p["stagger_root_deg"]) * t)
+    ca, sa = math.cos(angle), math.sin(angle)
+    def point(u, side):
+        # Camber tangent rotates the local thickness normal with the chord.
+        m = p["camber_ratio"]
+        yc = 4 * m * u * (1 - u)
+        dy = 4 * m * (1 - 2 * u)
+        theta = math.atan(dy)
+        yt = 5 * p["thickness_ratio"] * (.2969 * math.sqrt(u) - .126 * u - .3516 * u * u + .2843 * u ** 3 - .1015 * u ** 4)
+        # Leave the leading edge singularity behind a tiny rounded nose.
+        axial = (u - .5 - side * yt * math.sin(theta)) * chord
+        tangent = (yc + side * yt * math.cos(theta)) * chord
+        return (tangent * ca + axial * sa + p["lean"] * t * t,
+                         radius,
+                         axial * ca - tangent * sa + p["sweep"] * t * t)
+    upper = [point(u, 1) for u in samples]
+    lower = [point(u, -1) for u in reversed(samples)]
+    return upper, lower
+
+
 def _airfoil_blade(cq, p):
     """Loft closed cambered sections with independent spanwise stagger and sweep.
 
@@ -292,27 +356,10 @@ def _airfoil_blade(cq, p):
     The small finite trailing-edge thickness avoids degenerate export triangles.
     """
     wires = []
-    samples = [(.5 - .5 * math.cos(math.pi * i / 20)) for i in range(21)]
     for t in (0, .25, .5, .75, 1):
-        radius = p["root_radius"] + t * (p["tip_radius"] - p["root_radius"])
-        chord = p["root_chord"] + (p["tip_chord"] - p["root_chord"]) * t
-        angle = math.radians(p["stagger_root_deg"] + (p["stagger_tip_deg"] - p["stagger_root_deg"]) * t)
-        ca, sa = math.cos(angle), math.sin(angle)
-        def point(u, side):
-            # Camber tangent rotates the local thickness normal with the chord.
-            m = p["camber_ratio"]
-            yc = 4 * m * u * (1 - u)
-            dy = 4 * m * (1 - 2 * u)
-            theta = math.atan(dy)
-            yt = 5 * p["thickness_ratio"] * (.2969 * math.sqrt(u) - .126 * u - .3516 * u * u + .2843 * u ** 3 - .1015 * u ** 4)
-            # Leave the leading edge singularity behind a tiny rounded nose.
-            axial = (u - .5 - side * yt * math.sin(theta)) * chord
-            tangent = (yc + side * yt * math.cos(theta)) * chord
-            return cq.Vector(tangent * ca + axial * sa + p["lean"] * t * t,
-                             radius,
-                             axial * ca - tangent * sa + p["sweep"] * t * t)
-        upper = [point(u, 1) for u in samples]
-        lower = [point(u, -1) for u in reversed(samples)]
+        up, low = airfoil_section_coordinates(p, t)
+        upper = [cq.Vector(*v) for v in up]
+        lower = [cq.Vector(*v) for v in low]
         edges = [cq.Edge.makeSpline(upper), cq.Edge.makeLine(upper[-1], lower[0]),
                  cq.Edge.makeSpline(lower)]
         # Both splines meet at the same leading-edge point.
@@ -324,9 +371,11 @@ def build_cad(spec: dict) -> list[BuiltPart]:
     """Build independently named valid B-rep solids in millimetres."""
     import cadquery as cq
     validated = validate_cad(spec)
+    accurate_mass=any(part["operation"] in AERO_OPERATIONS for part in validated["parts"])
     result = []
     for part in validated["parts"]:
         p, op = part["parameters"], part["operation"]
+        geometry_metadata = None
         if op == "box":
             shape = cq.Workplane("XY").box(*p["size"]).val()
         elif op == "pipe":
@@ -351,8 +400,24 @@ def build_cad(spec: dict) -> list[BuiltPart]:
             shape = cq.Workplane("XZ").polyline(p["profile"]).close().revolve(p["angle"], (0, 0), (0, 1)).val()
         elif op == "extrude":
             shape = cq.Workplane("XY").polyline(p["polygon"]).close().extrude(p["height"]).val()
+        elif op == "profile_extrude":
+            from .profile_geometry import extrude_profile
+            shape = extrude_profile(p["outer"], p["holes"], p["height"])
         elif op == "airfoil_blade_row":
             shape = _airfoil_blade(cq, p)
+        elif op == "radial_blade_row":
+            from .radial_profile import build_polar_blade
+            shape = build_polar_blade(cq, p)
+        elif op in {"profiled_blade", "profiled_blade_row"}:
+            from .blade_geometry import build_profiled_blade, attachment_metrics
+            shape = build_profiled_blade(p)
+            geometry_metadata = attachment_metrics(p)
+        elif op == "aero_blisk":
+            from .blade_geometry import build_aero_blisk
+            shape, geometry_metadata = build_aero_blisk(p, with_metrics=True)
+        elif op == "aero_disk":
+            from .blade_geometry import build_disk
+            shape = build_disk(p)
         else:
             shape = _blade(cq, p)
         for cutter in part.get("cuts", []):
@@ -365,7 +430,12 @@ def build_cad(spec: dict) -> list[BuiltPart]:
             shape = shape.cut(tool)
             if shape.Volume() >= previous_volume - 1e-8:
                 raise ValueError(f"{part['name']} cutter did not remove any material")
-        if not shape.isValid() or len(shape.Solids()) != 1 or shape.Volume() <= 1e-8:
+        mass=None
+        if accurate_mass:
+            from .blade_geometry import measure_volume
+            cached=geometry_metadata.get("volume_integration") if geometry_metadata and not part.get("cuts") else None
+            mass=cached if cached is not None else measure_volume(shape)
+        if not shape.isValid() or len(shape.Solids()) != 1 or (mass["volume_mm3"] if mass else shape.Volume()) <= 1e-8:
             raise ValueError(f"{part['name']} did not produce one valid positive-volume solid")
         count = p["count"] if op in ARRAY_OPERATIONS else 1
         for index in range(count):
@@ -375,16 +445,23 @@ def build_cad(spec: dict) -> list[BuiltPart]:
                     instance = instance.rotate((0, 0, 0), axis, angle)
             instance = instance.translate(tuple(part["position"]))
             result.append(BuiltPart(f"{part['name']}_{index:03d}" if count > 1 else part["name"],
-                                    part["name"], op, instance, part["color"]))
+                                    part["name"], op, instance, part["color"], geometry_metadata, mass))
     return result
 
 
 def _mesh(part: BuiltPart, tolerance: float) -> Any:
     import numpy as np
     import trimesh
-    vertices, faces = part.shape.tessellate(tolerance, 0.15)
+    new_aero = part.operation in AERO_OPERATIONS
+    if new_aero:
+        from .blade_geometry import absolute_tessellation
+        vertices, faces = absolute_tessellation(part.shape,tolerance,.15)
+    else:
+        vertices, faces = part.shape.tessellate(tolerance, 0.15)
     mesh = trimesh.Trimesh(vertices=np.array([[v.x, v.y, v.z] for v in vertices], dtype=float) / 1000,
                            faces=np.asarray(faces, dtype=np.int64), process=True, validate=True)
+    mesh.metadata["vertex_weld_tolerance_mm"] = .00001
+    mesh.metadata["deflection_mode"] = "absolute_mm" if new_aero else "relative"
     if not mesh.is_watertight:
         raise ValueError(f"Tessellation of {part.name} is not watertight")
     # OCCT face triangulation orientation should agree with positive B-rep volume.
@@ -398,15 +475,78 @@ def _mesh(part: BuiltPart, tolerance: float) -> Any:
 
 
 def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
+def _export_part_steps(parts, staging: Path, spec_sha256: str) -> None:
+    from OCP.IFSelect import IFSelect_RetDone
+
+    temporary_step = staging / "part-writing.step"
+    entries = []
+    with ZipFile(staging / "parts-step.zip", "w", ZIP_DEFLATED, compresslevel=3) as archive:
+        for part in parts:
+            if part.shape.exportStep(str(temporary_step), unit="MM") != IFSelect_RetDone:
+                raise ValueError(f"STEP export failed for part {part.name}")
+            entry = f"parts/{part.name}.step"
+            archive.write(temporary_step, entry)
+            entries.append({"name": part.name, "group": part.group, "path": entry, "sha256": _sha(temporary_step)})
+        archive.writestr("index.json", json.dumps({"schema_version": 1, "units": "mm",
+                         "coordinates": "assembly", "spec_sha256": spec_sha256, "parts": entries}, indent=2))
+    temporary_step.unlink()
+
+
+def _inertia_properties(shape):
+    """Centroid and axisymmetric inertia per unit mass about the CAD Z axis (mm)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape.wrapped, props)
+    c, inertia, volume = props.CentreOfMass(), props.MatrixOfInertia(), props.Mass()
+    if volume <= 0:
+        raise ValueError("Invalid solid inertia integral.")
+    # A complete blade row is circumferentially averaged about the shaft,
+    # including each blade's offset. The axial offset is added by the FE stage.
+    r2 = c.X()**2 + c.Y()**2
+    return {"centroid_mm": [c.X(), c.Y(), c.Z()],
+            "polar_per_mass_mm2": inertia.Value(3, 3)/volume + r2,
+            "diametral_per_mass_mm2": ((inertia.Value(1, 1) + inertia.Value(2, 2))/volume + r2)/2}
+
+
+def _row_preview(part, recipe, tolerance, masters):
+    """Reuse tessellation only for exact Z patterns, in assembly coordinates.
+
+    CAD instances, B-rep bounds, inertias and STEP roundtrips remain independent.
+    A pre-tilted local axis cannot be reproduced by a world-Z rotation.
+    """
+    if (part.operation not in {"airfoil_blade_row", "profiled_blade_row"}
+            or any(recipe["rotation"][:2])):
+        return _mesh(part, tolerance), tolerance, False
+    if part.group not in masters:
+        mesh = _mesh(part, tolerance)
+        masters[part.group] = (mesh, tolerance)
+        return mesh, tolerance, False
+    import numpy as np
+    mesh, tolerance = masters[part.group]
+    index = int(part.name.rsplit("_", 1)[1])
+    angle = math.tau*index/recipe["parameters"]["count"]
+    c, s = math.cos(angle), math.sin(angle)
+    matrix = np.eye(4)
+    matrix[:2, :2] = [[c, -s], [s, c]]
+    center = np.asarray(recipe["position"][:2])/1000  # GLB metres
+    matrix[:2, 3] = center - matrix[:2, :2] @ center
+    copy = mesh.copy().apply_transform(matrix)
+    if not copy.is_watertight or copy.volume <= 0:
+        raise ValueError(f"Invalid rotated mesh for {part.name}")
+    return copy, tolerance, True
+
+
+def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_validator=None) -> dict[str, str]:
     """Atomically export STEP B-rep, metre-unit GLB, millimetre-unit STL, BOM and QA.
 
-    STEP stores the named assembly with colours; JSON is the editable feature
-    recipe. STL combines closed component meshes, which may touch or overlap and
-    is not automatically a manufacturing-ready fused part.
+    STEP stores the named assembly with colours. The optional ZIP stores a true
+    B-rep STEP for each named solid in assembly coordinates. JSON stores the
+    editable recipe. STL combines the closed component meshes.
     """
     import cadquery as cq
     import numpy as np
@@ -416,9 +556,12 @@ def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
     digest = hashlib.sha256(payload).hexdigest()
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    snapshot = output / f"{validated['name']}-{digest[:16]}"
+    variant = ("-parts" if part_steps else "") + ("-checked" if parts_validator is not None else "")
+    snapshot = output / f"{validated['name']}-{digest[:16]}{variant}"
     filenames = {"model_json": "model.json", "step": "model.step", "glb": "model.glb",
                  "stl": "model.stl", "bom": "bom.json", "report": "validation.json"}
+    if part_steps:
+        filenames["parts_zip"] = "parts-step.zip"
     if snapshot.exists():
         if not (snapshot / "model.json").is_file() or (snapshot / "model.json").read_bytes() != payload:
             raise ValueError("Existing CAD snapshot has a mismatched recipe")
@@ -429,29 +572,43 @@ def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
             expected_hashes = set(filenames.values()) - {"validation.json"}
             if set(report["sha256"]) != expected_hashes or report.get("spec_sha256") != digest:
                 raise ValueError("CAD snapshot receipt does not match its files and recipe")
+            if parts_validator is not None and not isinstance(report.get("assembly_geometry"), dict):
+                raise ValueError("CAD snapshot is missing its assembly geometry checks")
             if any(_sha(snapshot / filename) != checksum for filename, checksum in report["sha256"].items()):
                 raise ValueError("CAD snapshot checksum mismatch")
         except (KeyError, json.JSONDecodeError, OSError) as exc:
             raise ValueError("Invalid CAD snapshot receipt") from exc
         return {key: str(snapshot / filename) for key, filename in filenames.items()}
     parts = build_cad(validated)
+    assembly_geometry = parts_validator(parts) if parts_validator is not None else None
     assembly = cq.Assembly(name=validated["name"])
     scene, bom = trimesh.Scene(), []
+    recipes = {recipe["name"]: recipe for recipe in validated["parts"]}
+    mesh_masters = {}
     for part in parts:
         assembly.add(part.shape, name=part.name, color=cq.Color(*part.color))
         bounds = part.shape.BoundingBox()
         # Relative linear tolerance limits preview complexity without altering STEP.
         tolerance = max(.02, min(bounds.xlen, bounds.ylen, bounds.zlen) * .01)
-        mesh = _mesh(part, tolerance)
+        if part.operation in {"profiled_blade", "profiled_blade_row", "aero_blisk"}:
+            tolerance = min(tolerance, .06)
+        mesh, tolerance, reused = _row_preview(part, recipes[part.group], tolerance, mesh_masters)
         scene.add_geometry(mesh, node_name=part.name, geom_name=part.name)
         bom.append({"name": part.name, "group": part.group, "operation": part.operation,
-                    "volume_mm3": part.shape.Volume(), "area_mm2": part.shape.Area(),
+                    "volume_mm3": part.volume_integration["volume_mm3"] if part.volume_integration else part.shape.Volume(),
+                    **({"volume_integration":part.volume_integration} if part.volume_integration else {}),
+                    "area_mm2": part.shape.Area(),
+                    "axial_inertia": _inertia_properties(part.shape),
                     "bounds_mm": [[bounds.xmin, bounds.ymin, bounds.zmin],
                                   [bounds.xmax, bounds.ymax, bounds.zmax]],
                     "color": part.color, "solid_valid": part.shape.isValid(),
                     "preview_watertight": bool(mesh.is_watertight),
                     "preview_linear_tolerance_mm": tolerance,
-                    "preview_faces": len(mesh.faces)})
+                    "preview_rotated_instance": reused,
+                    "preview_vertex_weld_tolerance_mm": mesh.metadata["vertex_weld_tolerance_mm"],
+                    "preview_deflection_mode": mesh.metadata["deflection_mode"],
+                    "preview_faces": len(mesh.faces),
+                    **({"geometry_metadata": part.geometry_metadata} if part.geometry_metadata is not None else {})})
     staging = Path(tempfile.mkdtemp(prefix=".cad-", dir=output))
     try:
         (staging / "model.json").write_bytes(payload)
@@ -463,10 +620,21 @@ def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
         # STEP re-import proves export integrity and checks each retained solid.
         imported = cq.importers.importStep(str(staging / "model.step"))
         solids = imported.solids().vals()
-        if len(solids) != len(parts) or any(not s.isValid() or s.Volume() <= 0 for s in solids):
+        if len(solids) != len(parts) or any(not s.isValid() for s in solids):
             raise ValueError("STEP round-trip lost or invalidated assembly solids")
         source_volume = sum(entry["volume_mm3"] for entry in bom)
-        roundtrip_volume = sum(s.Volume() for s in solids)
+        roundtrip_mass=[]
+        if any(part.volume_integration for part in parts):
+            from .blade_geometry import measure_volume
+            roundtrip_mass=[measure_volume(s) for s in solids]
+            roundtrip_volume=sum(row["volume_mm3"] for row in roundtrip_mass)
+        else:
+            roundtrip_values=[s.Volume() for s in solids]
+            if any(value<=0 for value in roundtrip_values):
+                raise ValueError("STEP round-trip produced nonpositive solid volume")
+            roundtrip_volume=sum(roundtrip_values)
+        if not math.isfinite(roundtrip_volume) or roundtrip_volume<=0:
+            raise ValueError("STEP round-trip produced nonpositive volume")
         if not math.isclose(source_volume, roundtrip_volume, rel_tol=1e-6, abs_tol=.01):
             raise ValueError("STEP round-trip changed assembly volume")
         (staging / "model.glb").write_bytes(scene.export(file_type="glb"))
@@ -475,14 +643,22 @@ def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
         (staging / "model.stl").write_bytes(combined.export(file_type="stl"))
         (staging / "bom.json").write_text(json.dumps({"units": "mm", "parts": bom}, indent=2), encoding="utf-8")
         loaded = trimesh.load(staging / "model.glb", force="scene")
-        if len(loaded.geometry) != len(parts):
-            raise ValueError("GLB round-trip changed the named part count")
+        if len(loaded.geometry) != len(parts) or set(loaded.graph.nodes_geometry) != {part.name for part in parts}:
+            raise ValueError("GLB round-trip changed the named parts")
+        if part_steps:
+            _export_part_steps(parts, staging, digest)
         report = {"schema_version": 1, "model_name": validated["name"],
                   "spec_sha256": digest, "feature_count": len(validated["parts"]),
                   "solid_count": len(parts), "all_solids_valid": True,
                   "all_preview_meshes_watertight": True, "step_roundtrip_verified": True,
                   "step_roundtrip_solids": len(solids), "step_roundtrip_volume_mm3": roundtrip_volume,
                   "source_volume_mm3": source_volume, "glb_roundtrip_parts": len(loaded.geometry),
+                  **({"individual_step_count": len(parts)} if part_steps else {}),
+                  **({"assembly_geometry": assembly_geometry} if assembly_geometry is not None else {}),
+                  **({"volume_integration":{"method":"adaptive_gauss_kronrod_bspline_spans",
+                         "source":[part.volume_integration for part in parts],"step":roundtrip_mass,
+                         "roundtrip_relative_tolerance":1e-6,"roundtrip_absolute_tolerance_mm3":.01}}
+                     if roundtrip_mass else {}),
                   "glb_units": "m", "step_units": "mm", "stl_units": "mm",
                   "bounds_mm": (np.asarray(scene.bounds) * 1000).tolist(),
                   "cadquery_version": cq.__version__, "weights_updated": False,
@@ -499,7 +675,7 @@ def export_cad(spec: dict, output_dir: str | Path) -> dict[str, str]:
         except OSError:
             if not snapshot.exists():
                 raise
-            return export_cad(validated, output)
+            return export_cad(validated, output, part_steps=part_steps, parts_validator=parts_validator)
     finally:
         if staging.exists():
             if staging.resolve().parent != output:

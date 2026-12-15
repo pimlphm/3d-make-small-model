@@ -2,42 +2,112 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>3D Make · 草图建模工作室</title>
+  <title>3D Maker · 草图建模工作室</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2324594d'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='sans-serif' font-weight='bold' font-size='30' fill='white'%3E3D%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/studio.css">
+  <link rel="stylesheet" href="/static/fe-panel.css">
+  <link rel="stylesheet" href="/static/runup.css">
+  <link rel="stylesheet" href="/static/transient.css">
+  <link rel="stylesheet" href="/static/machine-inspector.css">
+  <link rel="stylesheet" href="/static/hand-profile.css">
+  <link rel="stylesheet" href="/static/drawings.css">
   <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
-<header><div class="brand"><span class="brand-mark">3D</span><div><strong>3D Make</strong><span>草图建模工作室</span></div></div><div class="local"><i></i>本地 Ollama · 本地文件</div></header>
+<header class="studio-bar">
+  <h1 class="brand">3D Maker</h1>
+  <nav class="studio-tools" aria-label="工具">
+    <a href="/rotor">叶盘</a>
+    <a href="/test-runs">试车记录</a>
+    <button id="matrix-toggle" type="button" aria-controls="fe-workspace" aria-expanded="false">矩阵</button>
+  </nav>
+</header>
 <main>
-  <aside>
-    <div class="heading"><span class="eyebrow">从想法到空间</span><h1>把你的草图<br>变成三维装配。</h1><p>上传草图，补充尺寸与要求，生成可继续编辑的参数化概念模型。</p></div>
+  <aside aria-label="输入">
     <form id="sketch-form">
-      <label class="upload" id="dropzone" for="image"><input id="image" type="file" accept="image/png,image/jpeg" required><img id="sketch-preview" alt="草图预览" hidden><div id="upload-label"><span class="upload-icon">＋</span><strong>拖入或选择一张草图</strong><small>PNG / JPG，最大 10 MB</small></div></label>
-      <label class="field-label" for="prompt">建模要求 <span>可选</span></label>
-      <label class="field-label" for="workflow">建模流程</label><select id="workflow"><option value="auto">自动识别 · 发动机 Skills 增强</option><option value="engine">航空发动机 · 结构识别与核对</option><option value="axial">轴向机械 · 标注线稿</option><option value="cad">通用 CAD · 试验功能</option></select>
-      <textarea id="prompt" rows="4" maxlength="8000" placeholder="例如：生成发动机剖面装配，保留草图中的风扇、压气机、燃烧室、涡轮与双轴。未标注尺寸按概念比例推断。"></textarea>
-      <button id="generate" class="primary" type="submit">生成三维模型 <span>↗</span></button>
+      <div class="family-chooser" id="family-chooser" hidden>
+        <select id="machine-family" aria-label="机型"><option value="">自动识别机型</option></select>
+        <button id="create-machine" type="button" hidden>生成示例</button>
+        <button id="apply-machine" type="button" hidden>按此机型重建</button>
+      </div>
+      <label class="upload" id="dropzone" for="image">
+        <input id="image" type="file" accept="image/png,image/jpeg,.dxf" aria-label="导入草图">
+        <img id="sketch-preview" alt="草图预览" hidden>
+        <span id="upload-label"><strong>导入草图</strong><small>PNG / JPG / 轴系 DXF · 10 MB</small></span>
+      </label>
+      <button id="generate" class="primary" type="submit" hidden>重试</button>
     </form>
-    <div id="model-status" class="model-status">正在检查模型…</div>
+    <div id="model-status" class="model-status error" role="status" hidden></div>
     <div id="progress" class="progress" role="status" aria-live="polite" hidden><div class="progress-bar"></div><strong id="progress-label"></strong><span id="progress-time"></span></div>
-    <div class="history"><label class="field-label" for="history">本地建模记录</label><select id="history"><option value="">选择已生成的模型</option></select></div>
-    <div class="scope"><strong>关于草图与尺寸</strong><p>单张草图无法确定隐藏结构。补全的结构、缺失的尺寸会记录在模型假设中；结果用于概念表达与进一步设计。</p></div>
+    <div class="history"><label class="field-label" for="history">历史记录</label><select id="history"><option value="">选择记录</option></select></div>
   </aside>
   <section class="workspace">
-    <div class="viewport-header"><div><span class="eyebrow">模型预览</span><h2 id="model-title">等待你的第一张草图</h2></div><span id="part-count" class="badge" hidden></span></div>
-    <div class="viewport" id="viewport"><div id="empty-view"><div class="wire-cube">◇</div><h3>在这里探索你的模型</h3><p>拖动旋转 · 滚轮缩放 · 右键平移</p></div><div id="view-error" hidden></div><div class="view-presets" role="group" aria-label="展示视角"><button id="view-exterior" type="button">完整外观</button><button id="view-section" type="button">内部剖视</button><button id="view-side" type="button">正交侧视</button><button id="view-front" type="button">进气口前视</button></div><div class="view-controls"><button id="fit" type="button" title="适应视图">适应视图</button><label><input id="cutaway" type="checkbox">剖开机匣</label><label>展开 <input id="explode" type="range" min="0" max="100" value="0"></label></div><span class="view-note">旋转 / 缩放 / 平移</span></div>
-    <div id="result" hidden>
-      <div class="result-toolbar"><span class="complete"><i></i>已生成参数化装配</span><div id="downloads"></div></div>
+    <div class="viewport-header"><h2 id="model-title">三维视图</h2><button id="clear-workspace" type="button" title="清空当前视图，保留历史记录">清空</button></div>
+    <div class="viewport is-empty" id="viewport">
+      <div id="empty-view"></div>
+      <div id="view-error" role="status" hidden></div>
+      <div class="view-presets" role="group" aria-label="视图">
+        <button id="view-exterior" type="button">外观</button>
+        <button id="view-section" type="button">剖视</button>
+        <button id="fit" type="button">适应</button>
+        <details class="view-more">
+          <summary>视角</summary>
+          <div role="group" aria-label="更多视图">
+            <button id="view-side" type="button">侧视</button>
+            <button id="view-front" type="button">轴向</button>
+            <label><input id="cutaway" type="checkbox">剖开外壳</label>
+            <label>展开 <input id="explode" type="range" min="0" max="100" value="0"></label>
+          </div>
+        </details>
+      </div>
+      <div id="transient-view-legend" hidden><button type="button" id="motion-play">播放</button><span id="transient-view-caption"></span><a href="#transient-workspace">时程</a></div>
+    </div>
+    <nav id="result-nav" class="design-flow" aria-label="建模结果" hidden>
+      <a href="#hand-profile" id="profile-nav" hidden>二维草图</a>
+      <a href="#machine-inspector" id="parts-nav" hidden>零件</a>
+      <a href="#drawing-panel" id="drawing-nav" hidden>工程图</a>
+      <a href="#auto-fe">动力学</a>
+      <a href="#result">导出</a>
+    </nav>
+    <section id="hand-profile" class="hand-profile-panel" aria-labelledby="hand-profile-heading" hidden></section>
+    <section id="machine-inspector" class="machine-inspector" aria-labelledby="machine-inspector-heading" hidden></section>
+    <section id="drawing-panel" aria-label="工程图" hidden></section>
+    <section id="auto-fe" class="auto-fe" aria-labelledby="auto-fe-heading" hidden>
+      <h3 id="auto-fe-heading">动力学</h3>
+      <p id="auto-fe-status" role="status" aria-live="polite"></p>
+      <div id="auto-fe-result" hidden>
+        <dl id="auto-fe-metrics" class="auto-fe-metrics"></dl>
+        <div id="shaft-scale" hidden>
+          <span></span><details><summary>校准全长</summary>
+          <form id="shaft-calibrate"><label>全长 <input id="shaft-length" type="number" min="1" max="20000" step="any" required> mm</label>
+          <button type="submit">按比例重建</button></form></details>
+        </div>
+        <section id="rotor-studies" aria-label="转子特性" hidden></section>
+        <button id="upgrade-rotor" hidden>按装配重新计算</button>
+        <section id="transient-workspace" class="transient-panel" aria-labelledby="transient-heading" hidden></section>
+        <div id="auto-fe-modes"></div>
+        <details id="auto-fe-assumptions">
+          <summary>网格与计算依据</summary>
+          <figure id="auto-fe-preview" hidden><canvas id="auto-fe-mesh" width="900" height="220" role="img" aria-label="有限元网格"></canvas><figcaption id="auto-fe-legend"></figcaption></figure>
+          <ul id="auto-fe-notes"></ul>
+          <div id="auto-fe-files" class="fe-links"></div>
+        </details>
+        <details id="steady-sweep" hidden><summary>对照扫频 · 忽略陀螺项</summary><section id="runup-workspace" class="runup-panel" aria-labelledby="runup-heading" hidden></section></details>
+      </div>
+    </section>
+    <section id="result" aria-labelledby="export-heading" hidden>
+      <div class="result-toolbar"><h3 id="export-heading">导出</h3><div id="downloads"></div></div>
+      <details id="extra-downloads" class="result-detail" hidden><summary>其他文件</summary><div id="downloads-more"></div></details>
+      <details id="build-details" class="result-detail"><summary>建模依据与参数</summary>
       <p id="geometry-scope" class="model-status"></p>
       <section id="structure-review" class="structure-review" hidden>
-        <div class="structure-heading"><div><h3>发动机结构核对</h3><p id="structure-summary"></p></div><span id="structure-scale" class="badge"></span></div>
+        <div class="structure-heading"><div><h3>核对结构与图像依据</h3><p id="structure-summary"></p></div><span id="structure-scale" class="badge"></span></div>
         <div id="active-skills" class="skill-tags"></div>
         <div class="evidence-grid"><div><div id="reference-evidence"><img id="structure-reference" alt="本次输入参考图"><svg id="structure-boxes" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg></div><p class="evidence-note">指向右侧部件可对照图像区域与三维部件。区域框是模型建议，尚需人工核对。</p></div><div class="structure-table-wrap"><table><thead><tr><th>部件</th><th>图像证据</th><th>数量范围</th><th>几何覆盖</th></tr></thead><tbody id="structure-parts"></tbody></table></div></div>
         <details><summary>仍未确认的结构与尺寸</summary><ul id="structure-unknowns"></ul></details>
       </section>
-      <section id="concept-controls" class="concept-controls" hidden>
-        <div><h3>整体参数</h3><p>修改尺寸与级数后，按当前内部比例重新生成概念装配。</p></div>
+      <details id="concept-controls" class="concept-controls" hidden>
+        <summary>编辑装配尺寸和级数</summary>
         <form id="concept-form">
           <label>总长度 <span>mm</span><input id="concept-length" type="number" min="40" max="20000" step="any" required></label>
           <label>最大直径 <span>mm</span><input id="concept-diameter" type="number" min="20" max="20000" step="any" required></label>
@@ -45,13 +115,15 @@
           <label>涡轮级数<input id="concept-turbine" type="number" min="0" max="12" step="1" required></label>
           <button id="rebuild-concept" type="submit">更新整体参数</button>
         </form>
-      </section>
+      </details>
       <div class="details-grid"><section><h3>草图解读</h3><p id="interpretation"></p><ul id="features"></ul></section><section><h3>尺寸与结构假设</h3><ul id="assumptions"></ul></section></div>
-      <details class="editor"><summary>编辑模型参数</summary><p>尺寸单位为毫米。修改参数后可重新构建并导出。</p><textarea id="spec-editor" spellcheck="false" aria-label="模型参数 JSON"></textarea><button id="rebuild" type="button">应用参数并重新构建</button></details>
-    </div>
-    <footer>可编辑 STEP · 三维预览 GLB · 网格 STL · 参数与部件清单</footer>
+      <details class="editor"><summary>参数 JSON</summary><textarea id="spec-editor" spellcheck="false" aria-label="模型参数 JSON"></textarea><button id="rebuild" type="button">重建</button></details>
+      </details>
+    </section>
+    <section id="fe-workspace" aria-label="矩阵分析" hidden></section>
   </section>
 </main>
 <script type="module" src="/static/studio.js"></script>
+<script type="module" src="/static/fe-panel.js"></script>
 </body>
 </html>
