@@ -1,12 +1,13 @@
-"""Build the exposed axial wheel stack identified by a rotor-count annotation."""
+"""Build a counted axial wheel stack and its conceptual stationary assembly."""
 import base64
 import json
 import math
 from pathlib import Path
 
-from .cad import MAX_SOLIDS, export_cad, validate_cad
+from .cad import MAX_SOLIDS, _export_validated, export_cad, validate_cad
 from .rotating_machines import _Layout, _seated_airfoil
 from .sketch import prepare_image
+from .stack_support import add_stack_support, check_stack_support, needs_sections
 
 
 FAMILY = "gas_turbine_rotor"
@@ -177,7 +178,7 @@ def _save_json(path, content):
 
 
 def build_rotor_stack_sketch(image_path, out, *, rotor_rows, progress=None):
-    """Build from a counted rotor-stack reference without another inference call."""
+    """Export the rotor, casing, guide vanes and verified support routes."""
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     notify = progress or (lambda message: None)
@@ -185,13 +186,30 @@ def build_rotor_stack_sketch(image_path, out, *, rotor_rows, progress=None):
     schematic = out / "machine-input.png"
     schematic.write_bytes(base64.b64decode(encoded))
     try:
-        spec, machine = compile_rotor_stack(rotor_rows, image_path=schematic)
+        rotor, machine = compile_rotor_stack(rotor_rows, image_path=schematic)
         row_count = machine["counts"]["rotor_rows"]
-        notify(f"正在构建 {row_count} 道轮盘、独立动叶和贯通主轴")
-        files = export_cad(spec, out / "model", part_steps=True,
-                           parts_validator=lambda parts: _check_stack(parts, machine["stations"]))
+        spec, sections, details = add_stack_support(rotor, machine)
+        notify(f"正在构建 {row_count} 道轮盘、级间静叶、机匣和前后轴承支承")
+
+        def validate_parts(parts):
+            rotating = _check_stack(parts, machine["stations"])
+            stationary = check_stack_support(parts, machine)
+            machine["load_paths"] = stationary["load_paths"]
+            return {**rotating, **stationary}
+
+        if needs_sections(spec["parts"]):
+            files = _export_validated(spec, out / "model", part_steps=True,
+                                      parts_validator=validate_parts, sections=sections,
+                                      details=details, progress=progress)
+        else:
+            files = export_cad(spec, out / "model", part_steps=True, parts_validator=validate_parts)
         validation = json.loads(Path(files["report"]).read_text(encoding="utf-8"))
         machine["geometry_verification"] = validation["assembly_geometry"]
+        # A reused checked CAD snapshot returns its recorded evidence without
+        # invoking the validator again.
+        machine["load_paths"] = machine["geometry_verification"]["load_paths"]
+        if len(machine["load_paths"]) != 2 or any(not route["connected"] for route in machine["load_paths"]):
+            raise ValueError("导出结果缺少前后支承的真实接触证据。")
         machine["source_image_sha256"] = image["original_sha256"]
         recipe = out / "machine-recipe.json"
         report = out / "machine-report.json"
@@ -205,8 +223,8 @@ def build_rotor_stack_sketch(image_path, out, *, rotor_rows, progress=None):
                   "files": {**files, "machine_input": str(schematic), "machine_recipe": str(recipe),
                             "machine_report": str(report)}, "concept_only": True, "weights_updated": False,
                   "metrics": {"source": "local-rotor-stack-and-bounded-cad",
-                              "interpretation": ("草图注记确定轴向轮数，装配保留裸露的转子叠层。" if rotor_rows is not None
-                                                 else "按概念轮数构建裸露的转子叠层。"),
+                              "interpretation": ("草图注记确定轴向轮数，静叶、机匣及支承按装配空间补形。" if rotor_rows is not None
+                                                 else "按概念轮数构建转、静子和支承装配。"),
                               "observed_features": machine["observations"]}}
         _save_json(receipt, result)
         return result

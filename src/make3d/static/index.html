@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/static/drawings.css">
   <link rel="stylesheet" href="/static/axial-view.css">
   <link rel="stylesheet" href="/static/faults.css">
+  <link rel="stylesheet" href="/static/load-path.css">
   <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -38,6 +39,7 @@
         <img id="sketch-preview" alt="草图预览" hidden>
         <span id="upload-label"><strong>导入草图</strong><small>图片 / SVG / 轴系 DXF · 10 MB</small></span>
       </label>
+      <label class="bare-choice" title="仅用于轴盘轮廓与轴系 DXF，默认补全机匣和支承"><input type="checkbox" id="bare-shaft">轴盘图只建裸轴</label>
       <button id="refine-sketch" type="button" hidden title="使用本地视觉模型重新识别装配，保留本次结果">深入识别</button>
       <button id="generate" class="primary" type="submit" hidden>重试</button>
     </form>
@@ -81,6 +83,23 @@
       <output id="section-part" hidden></output>
       <div id="transient-view-legend" hidden><button type="button" id="motion-play">播放</button><span id="transient-view-caption"></span><a href="#transient-workspace">时程</a></div>
     </div>
+    <section id="load-panel" hidden aria-label="承力路径">
+      <div class="path-tabs"><strong>承力路径</strong>
+        <select id="path-station" aria-label="轴承位置"></select>
+        <span id="path-force"></span>
+        <div role="group" aria-label="装配显示" id="path-modes">
+          <button type="button" data-kind="all" aria-pressed="true">整机</button>
+          <button type="button" data-kind="rotor">转子</button>
+          <button type="button" data-kind="fixed">静子与机匣</button>
+          <button type="button" data-kind="path">只看此路径</button>
+        </div>
+      </div>
+      <div id="path-links"></div>
+      <details><summary id="path-status"></summary>
+        <div id="path-contacts"></div>
+        <p>重力沿 −Y，反力为支承对转子的作用力。只核算转子自重，静子按刚性传力处理。未计算机匣应力、支板分载或外部基础变形。</p>
+      </details>
+    </section>
     <nav id="result-nav" class="design-flow" aria-label="建模结果" hidden>
       <a href="#hand-profile" id="profile-nav" hidden>二维草图</a>
       <a href="#drawing-catalog" id="drawing-catalog-nav" hidden>部件目录</a>
@@ -98,6 +117,7 @@
       <h3 id="auto-fe-heading">动力学</h3>
       <p id="auto-fe-status" role="status" aria-live="polite"></p>
       <div id="auto-fe-result" hidden>
+        <div id="path-diagram" hidden></div>
         <dl id="auto-fe-metrics" class="auto-fe-metrics"></dl>
         <div id="shaft-scale" hidden>
           <span></span><details><summary>校准全长</summary>

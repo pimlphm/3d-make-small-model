@@ -129,6 +129,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 pass
         return {"files": files, "drawing":sheet, "spec": receipt.get("spec"), "metrics": receipt.get("metrics", {}),
                 "dynamics": public_dynamics(job_root),
+                "load_paths": receipt.get("load_paths") or (receipt.get("machine") or {}).get("load_paths", []),
                 "recipe": receipt.get("recipe"), "workflow": receipt.get("workflow"), "machine": receipt.get("machine"),
                 "hand_profile": receipt.get("hand_profile"),
                 "procedural_tool": receipt.get("procedural_tool"), "parent_job": receipt.get("parent_job"),
@@ -690,10 +691,11 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                         raise ValueError("Upload a PNG or JPEG image no larger than 10 MB.")
                     workflow=body.get('workflow','auto')
                     detailed=body.get("detailed",False)
-                    if not isinstance(detailed,bool) or not isinstance(workflow,str):
+                    bare_shaft=body.get("bare_shaft",False)
+                    if not isinstance(bare_shaft,bool) or not isinstance(detailed,bool) or not isinstance(workflow,str):
                         raise ValueError("无效的识别选项。")
                     if workflow in {"auto","shaft_dxf"} and not detailed and isinstance(body.get("family",""),str):
-                        signature=(hashlib.sha256(data).digest(),workflow,prompt,body.get("family"),model)
+                        signature=(hashlib.sha256(data).digest(),workflow,prompt,body.get("family"),model,bare_shaft)
                         with lock:
                             prior=jobs.get(recent_inputs.get(signature))
                         if prior:
@@ -709,7 +711,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                         job_dir.mkdir()
                         drawing = job_dir / "source.dxf"
                         drawing.write_bytes(data)
-                        function = lambda progress: build_shaft_dxf(drawing, job_dir, progress=progress)
+                        function = lambda progress: build_shaft_dxf(drawing, job_dir, progress=progress, bare_shaft=bare_shaft)
                     else:
                         family = body.get("family")
                         from .rotating_machines import MACHINE_FAMILIES
@@ -730,7 +732,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                             if result["files"].get("glb"):
                                 update(identifier,preview={"glb":result["files"]["glb"],"spec":draft.get("spec"),
                                                            "type":draft.get("preview_type")})
-                        options=dict(interactive=True, family=family, detailed=detailed,
+                        options=dict(interactive=True, family=family, detailed=detailed, bare_shaft=bare_shaft,
                                      on_preview=preview) if workflow=="auto" else {}
                         function = lambda progress: build_sketch(image_path, prompt, job_dir, progress=progress,
                             endpoint=endpoint, model=model,workflow=workflow, **options)
@@ -783,7 +785,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                             from .shaft_profile import build_shaft_sketch
                             source = job_dir/"uploaded-sketch"
                             source.write_bytes(original.read_bytes())
-                            receipt = build_shaft_sketch(source, job_dir, overall_length_mm=length, progress=progress)
+                            receipt = build_shaft_sketch(source, job_dir, overall_length_mm=length, progress=progress,
+                                                         bare_shaft=bool(previous["machine"].get("bare_shaft")))
                         else:
                             # Create a distinct calculation record. Old CAD and old
                             # analysis files remain unchanged and are never replaced.
@@ -843,12 +846,14 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     def function(progress):
                         progress("正在根据整体尺寸与级数重新生成概念装配")
                         spec = compile_concept_recipe(recipe, profile=inherited_profile)
+                        from .engine_support import read_paths
                         expansion = expand_concept_recipe(recipe)
                         files = (export_concept_recipe(recipe, job_dir / "model", profile=inherited_profile)
                                  if inherited_profile is not None else export_concept_recipe(recipe, job_dir / "model"))
                         receipt_path = job_dir / "sketch-receipt.json"
                         receipt = {
                             "status": "complete", "workflow": "axial_assembly", "recipe": recipe,
+                            "load_paths": read_paths(files),
                             "expanded_axial_recipe": expansion["axial_recipe"], "spec": spec, "files": files,
                             "measured_profile": inherited_profile,
                             "profile_measurement": {"status": "inherited-from-parent-and-adapted",

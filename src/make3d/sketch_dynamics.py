@@ -389,6 +389,11 @@ def build_sketch_dynamics(receipt, output, *, job_folder=None, defer_runs=False)
         "message": "已按当前概念几何生成有限元动力学模型",
     }
     if model_type == "shaft-beam":
+        from .load_path import support_loads
+        paths = receipt.get("load_paths") or (receipt.get("machine") or {}).get("load_paths", [])
+        if paths:
+            report["load_paths"] = support_loads(built,paths)
+            assumptions.append("自重工况另外求解，按 −Y 方向 9.80665 m/s²，反力为支承对轴的作用力。静件按刚性传力路径表示，未求机匣变形或各支板分载。")
         audit["source_step_sha256"] = report["source_step_sha256"]
         (output/"rotor-parts.json").write_text(json.dumps(audit, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         report["rotor_parts"] = {key:value for key,value in audit.items() if key != "solids"}

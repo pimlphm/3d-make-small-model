@@ -114,9 +114,11 @@ def test_export_preserves_validation_and_attaches_shaft_model(tmp_path):
 
     path = tmp_path/"unlabelled.png"
     _drawing().save(path)
-    result = build_shaft_sketch(path, tmp_path/"out")
+    result = build_shaft_sketch(path, tmp_path/"out", bare_shaft=True)
     assert result["workflow"] == "rotating_machine"
     assert result["machine"]["family"] == "disc_rotor"
+    assert result["machine"]["bare_shaft"] is True
+    assert not result["machine"].get("load_paths")
     files = result["files"]
     qa = json.loads(Path(files["report"]).read_text(encoding="utf-8"))
     assert qa["step_roundtrip_solids"] == qa["glb_roundtrip_parts"] == qa["individual_step_count"] == 3
@@ -132,3 +134,46 @@ def test_export_preserves_validation_and_attaches_shaft_model(tmp_path):
     assert analysis["model_type"] == "shaft-beam"
     assert analysis["modal_residual_max"] < 1.e-5
     assert analysis["modes_hz"][0] > 0
+
+
+def test_default_assembly_has_continuous_frames_and_supported_beam(tmp_path):
+    pytest.importorskip("cadquery")
+    from make3d.sketch_dynamics import build_sketch_dynamics
+    from make3d.engineering_drawing import drawing
+    from make3d.fleet_catalog import drawing_inventory
+
+    path = tmp_path/"unlabelled.png"
+    _drawing(angle=3).save(path)
+    result = build_shaft_sketch(path, tmp_path/"out")
+    machine = result["machine"]
+    assert machine["bare_shaft"] is False
+    audit = machine["geometry_verification"]
+    assert audit["solids_verified"] == 3  # the measured rotor before adding the bearings
+    assert audit["brep_volume_mm3"] == pytest.approx(audit["revolved_volume_mm3"])
+    assert audit["connections"]["rolling_elements"] == 24
+    assert audit["connections"]["rigid_groups"] == 2
+    assert audit["rotating_solids"] == 5
+    assert machine["clearance_mm"]["casing_to_turning_min_radial"] > 0
+    parts = json.loads(Path(result["files"]["bom"]).read_bytes())["parts"]
+    assert len(parts) == audit["rotating_solids"]+audit["stationary_solids"]
+    mounts = [p for p in parts if p["name"].endswith("_mount")]
+    assert len(mounts) == 2
+    for p in mounts:
+        assert p["bounds_mm"][0][1] == pytest.approx(machine["mount_plane_y_mm"])
+    analysis = build_sketch_dynamics(result, tmp_path/"fe", defer_runs=True)
+    assert analysis["rotor_parts"]["included_count"] == 5
+    assert analysis["rotor_parts"]["unresolved_count"] == 0
+    loads = analysis["load_paths"]
+    assert len(loads) == 2
+    assert sum(p["reaction_y_n"] for p in loads) == pytest.approx(loads[0]["rotor_weight_n"])
+    for path, side, end in zip(loads, ("front", "rear"), (0, -1)):
+        assert path["station_mm"] == pytest.approx(machine["stations"][end]["station_mm"])
+        assert path["balanced"] and path["connected"]
+        assert path["groups"][-3:] == [side+"_stator_ring", side+"_bearing_casing", side+"_mount"]
+        assert sum(e["method"] == "rolling_line" for e in path["links"]) == 2
+    assert not list(tmp_path.rglob("sheet.dxf"))
+    inventory = drawing_inventory(result)
+    assert {p["module"] for p in inventory["parts"]} == {"主轴与轮盘", "承力机匣", "前支承与安装", "后支承与安装"}
+    sheet, folder = drawing(result, tmp_path/"out", node="front_mount")
+    assert sheet["node"] == "front_mount"
+    assert list(tmp_path.rglob("sheet.dxf")) == [folder/"sheet.dxf"]

@@ -75,4 +75,40 @@ def test_unscaled_dxf_export_and_exact_diameters(tmp_path):
     assert machine["stations"][1]["start_mm"] == 121.25
     assert machine["geometry_verification"]["solids_verified"] == 2
     assert Path(result["files"]["profile_overlay"]).is_file()
-    assert json.loads(Path(result["files"]["report"]).read_text(encoding="utf-8"))["step_roundtrip_solids"] == 2
+    solids = sum(c["count"] for c in machine["components"])
+    assert solids > 2
+    assert json.loads(Path(result["files"]["report"]).read_text(encoding="utf-8"))["step_roundtrip_solids"] == solids
+    assert [p["station_mm"] for p in machine["load_paths"]] == pytest.approx([60.625, 223.125])
+    assert all(p["connected"] for p in machine["load_paths"])
+    rotor = build_shaft_dxf(source, tmp_path/"bare", bare_shaft=True)
+    assert len(rotor["spec"]["parts"]) == 2
+    assert rotor["spec"]["parts"] == result["spec"]["parts"][:2]
+
+
+def test_mounts_follow_actual_end_shoulders_instead_of_base_diameter(tmp_path):
+    pytest.importorskip("cadquery")
+    doc = ezdxf.new("R2010", units=4)
+    top = [(0, 12), (40, 12), (40, 10), (90, 10), (90, 60), (110, 60),
+           (110, 10), (165, 10), (165, 13), (210, 13)]
+    doc.modelspace().add_lwpolyline(top+[(x, -r) for x, r in reversed(top)], close=True)
+    source = tmp_path/"shaft.dxf"
+    doc.saveas(source)
+    result = build_shaft_dxf(source, tmp_path/"out")
+    routes = result["machine"]["load_paths"]
+    assert len(routes) == 2 and all(p["connected"] for p in routes)
+    for path, shoulder in zip(routes, ("shaft_step_01", "shaft_step_02")):
+        assert path["groups"][:2] == ["main_shaft", shoulder]
+        assert path["links"][1]["area_mm2"] > 0
+
+
+def test_tiny_end_does_not_invent_an_overhanging_support(tmp_path):
+    pytest.importorskip("cadquery")
+    doc = ezdxf.new("R2010", units=4)
+    top = [(0, 10), (.1, 10), (.1, 50), (40, 50), (40, 10), (200, 10)]
+    doc.modelspace().add_lwpolyline(top+[(x, -r) for x, r in reversed(top)], close=True)
+    source = tmp_path/"short.dxf"
+    doc.saveas(source)
+    result = build_shaft_dxf(source, tmp_path/"out")
+    assert len(result["spec"]["parts"]) == 2
+    assert not result["machine"].get("load_paths")
+    assert "轴承站位待核" in result["machine"]["assumptions"][-1]

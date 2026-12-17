@@ -156,7 +156,7 @@ def _preview(edges, profile, path):
     return list(size)
 
 
-def build_shaft_dxf(path, out, *, progress=None):
+def build_shaft_dxf(path, out, *, progress=None, bare_shaft=False):
     """Build exact metric stations, annotated preview and the normal rotating-machine receipt."""
     if progress:
         progress("正在读取 DXF 单位、轴径及台阶位置")
@@ -173,4 +173,5 @@ def build_shaft_dxf(path, out, *, progress=None):
     metadata = {"original_sha256": digest, "original_bytes": len(raw), "original_format": "DXF",
                 "model_dimensions": size, "model_image_format": "PNG",
                 "model_image_sha256": hashlib.sha256(schematic.read_bytes()).hexdigest()}
-    return _export_shaft(schematic, metadata, out, profile, progress, profile["length_mm"])
+    return _export_shaft(schematic, metadata, out, profile, progress, profile["length_mm"],
+                         bare_shaft=bare_shaft)

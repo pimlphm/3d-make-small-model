@@ -184,6 +184,71 @@ export function axialViewer(host, invalidate) {
   }
   measure.onclick=()=>{ toggleBox(false); clearMeasure(!measuring); nameTag.hidden=true; draw(); };
 
+  // Frame the stationary chain at its journal instead of fitting the whole
+  // through shaft. The arrow is the solved reaction on the rotor at Z.
+  let reaction;
+  function focusPath(route){
+    if(!mode)return;
+    const members=items.filter(i=>!i.entry.names.includes(route.groups[0]));
+    if(!members.length)return;
+    // Pass the cutting plane through a physical strut rather than a gap
+    // between two vanes. Use the closest strut to the gravity plane.
+    const webs=members.filter(i=>/strut/.test(i.entry.fullName))
+      .map(i=>i.world.getCenter(vector()).sub(origin)).sort((a,b)=>a.y-b.y);
+    if(webs.length && webs[0].y<0){
+      cut(Math.atan2(webs[0].z,-webs[0].y)/deg,false);
+      clip();
+    }
+    const region=new T.Box3();
+    members.forEach(i=>region.union(i.bounds));
+    const station=vector().set(0,0,route.station_mm/1000).applyMatrix4(root.matrixWorld).sub(origin);
+    const mid=region.getCenter(vector()), dims=region.getSize(vector());
+    const half=Math.max(Math.abs(region.min.y),Math.abs(region.max.y));
+    cx=mid.x;cy=-half*.37;
+    zoom=clamp(Math.min((w-160)/Math.max(dims.x,half*.6),(h-134)/(half*1.30))/baseScale,1,256);
+    reaction={z:station.x,force:route.reaction_y_n,angle,zoom};
+    project();
+  }
+  function labelSeats(left,datum) {
+    if(w<650 || measuring || mode!=='full' || !reaction || reaction.angle!==angle ||
+       Math.abs(reaction.zoom-zoom)>.01 || boxMode)return;
+    const anchors=new Map();
+    for(const {face,entry} of faces) {
+      if(!entry.pathLabel)continue;
+      for(const loop of face.loops) {
+        let bottom=Infinity,top=-Infinity;
+        for(const [,y] of loop){bottom=Math.min(bottom,y);top=Math.max(top,y);}
+        if(bottom>=0)continue;
+        const mid=(bottom+Math.min(0,top))/2;
+        let x=Infinity;
+        for(let i=0;i<loop.length;i++){
+          const [x0,y0]=loop[i],[x1,y1]=loop[(i+1)%loop.length];
+          if((y0>mid)!==(y1>mid))x=Math.min(x,x0+(x1-x0)*(mid-y0)/(y1-y0));
+        }
+        x=left+x*scale;
+        const y=datum-mid*scale;
+        if(!(x>193 && x<w && y>47 && y<h-48))continue;
+        if(!anchors.has(entry.pathLabel) || anchors.get(entry.pathLabel).y<y)
+          anchors.set(entry.pathLabel,{x,y,label:entry.pathLabel});
+      }
+    }
+    const tags=[...anchors.values()].sort((a,b)=>a.y-b.y);
+    if(!tags.length)return;
+    const x0=Math.max(146,Math.min(...tags.map(t=>t.x))-Math.min(w*.18,208));
+    const gap=Math.min(32,(h-150)/tags.length);
+    let prev=48;
+    ctx.save();ctx.font='500 13px "Microsoft YaHei", sans-serif';ctx.textAlign='right';
+    for(const [i,t] of tags.entries()){
+      const y=Math.max(prev+gap,Math.min(t.y,h-64-gap*(tags.length-i-1)));
+      prev=y;
+      ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x0+21,y);
+      ctx.lineTo(t.x-15,t.y);ctx.lineTo(t.x,t.y);ctx.lineWidth=1;ctx.strokeStyle='#347264';ctx.stroke();
+      ctx.beginPath();ctx.arc(t.x,t.y,2.65,0,Math.PI*2);ctx.fillStyle='#086454';ctx.fill();
+      ctx.fillStyle='#f8fbfcee';ctx.fillRect(x0-137,y-11,132,23);
+      ctx.fillStyle='#173e48';ctx.fillText(t.label,x0-13,y+5,116);
+    }
+    ctx.restore();
+  }
   function draw() {
     ctx.setTransform(ratio,0,0,ratio,0,0);
     ctx.clearRect(0,0,w,h);
@@ -215,6 +280,22 @@ export function axialViewer(host, invalidate) {
     // Dash-dot centreline. Scale follows the projection, including on HiDPI.
     ctx.beginPath(); ctx.setLineDash([19,5,3,5]); drawLine(0,datum,w,datum);
     ctx.strokeStyle = '#126779'; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
+    if(reaction && reaction.angle===angle && Number.isFinite(reaction.force) && mode==='full'){
+      const sx=left+reaction.z*scale, sy=datum, sign=Math.sign(reaction.force);
+      const tx=sx+14, ty=sy-49*sign;
+      if(sx>0 && sx<w && ty>38 && ty<h-42) {
+        const text='Ry  '+reaction.force.toLocaleString('zh-CN',{maximumFractionDigits:1})+' N';
+        ctx.save();ctx.lineWidth=2.2;ctx.strokeStyle='#b74a0d';ctx.fillStyle='#b74a0d';
+        ctx.beginPath();drawLine(sx,sy,sx,ty);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(sx,ty-2*sign);ctx.lineTo(sx-5,ty+9*sign);ctx.lineTo(sx+5,ty+9*sign);ctx.fill();
+        ctx.beginPath();ctx.arc(sx,sy,3.5,0,Math.PI*2);ctx.fill();
+        ctx.font='600 13px Segoe UI, sans-serif';ctx.textAlign='left';
+        const tw=ctx.measureText(text).width, x=sx+tw+30>w?sx-14-tw:tx;
+        ctx.fillStyle='#fff9eeef';ctx.fillRect(x-5,ty-13,tw+10,23);
+        ctx.fillStyle='#93410f';ctx.fillText(text,x,ty+3);ctx.restore();
+      }
+    }
+    labelSeats(left,datum);
     const mm = 83000/scale, p = 10**Math.floor(Math.log10(mm));
     const value = [5,2,1].find(n=>n*p<=mm)*p, pixels = value*scale/1000;
     const x = w-22-pixels, y = h-21;
@@ -348,7 +429,7 @@ export function axialViewer(host, invalidate) {
       for (const {mat,props} of materials) { Object.assign(mat,props); mat.needsUpdate=true; }
     }
     clearMeasure();
-    mode = root = drag = undefined; pointers.clear(); toggleBox(false);
+    reaction=undefined; mode = root = drag = undefined; pointers.clear(); toggleBox(false);
     items = []; faces = []; axes = []; nameTag.hidden = true;
     host.classList.remove('axial-active'); ink.width=ink.height=1;
   }
@@ -491,7 +572,7 @@ export function axialViewer(host, invalidate) {
     drag=null;
   };
   return {
-    enter, leave, fit, resize, camera, draw, get active(){return !!mode;},
+    enter, leave, fit, resize, camera, draw, focusPath, get active(){return !!mode;},
     reset(){ leave(); expand(false); },
     capture(canvas) {
       const output=document.createElement('canvas');

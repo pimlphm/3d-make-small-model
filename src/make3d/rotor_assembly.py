@@ -22,6 +22,10 @@ def shaft_layouts(receipt, shafts, density):
     spec = {p["name"]: p for p in receipt["spec"]["parts"]}
     machine = receipt.get("machine") or {}
     roles = {p["id"]: p["role"] for p in machine.get("components", [])}
+    routes = receipt.get("load_paths") or machine.get("load_paths", [])
+    bearing_map = {group:route["shaft"] for route in routes for group in route["groups"]
+                   if group.endswith("_bearing_inner_race")}
+    frame = {group for route in routes for group in route["groups"]} - set(layouts) - set(bearing_map)
     engine = receipt.get("workflow") in ("engine_structure", "axial_assembly")
     audit = {"solids": [], "reference_axis": "CAD +Z", "source": "CAD B-rep",
              "included_count": 0, "unresolved_count": 0, "stationary_count": 0}
@@ -74,7 +78,11 @@ def shaft_layouts(receipt, shafts, density):
             reason = "axial-generator-rule"
             # A generated guide stage lacks a matching hub. Do not identify
             # rotating solids by looking for the word "blade" alone.
-            if name in {"inlet_spinner", "fan_rotor", "fan_disk"} or re.fullmatch(
+            if name in bearing_map:
+                role, reason = "rotating", "bearing-inner-race-on-journal"
+            elif name in frame and not name.startswith("shaft_step_"):
+                role, reason = "stationary", "support-frame"
+            elif name in {"inlet_spinner", "fan_rotor", "fan_disk"} or re.fullmatch(
                     r"(compressor|turbine)_rotor_\d+(_disk)?", name):
                 role = "rotating"
             elif name.startswith("g") and (name.endswith("_hub") or
@@ -84,7 +92,14 @@ def shaft_layouts(receipt, shafts, density):
                 # One concept drum spans the disk seats and possibly multiple
                 # spools. Counting it in addition would double-count material.
                 role, reason = "unresolved", "unpartitioned-drum-overlaps-disk-seats"
-            elif re.search("casing|stator|combustor|inlet_lip|flange|strut|duct|pipe|outlet_|guide|nozzle", name):
+                hubs = [p for k,p in spec.items() if re.fullmatch(r"(compressor|turbine)_rotor_\d+_disk",k)]
+                drum = obj.get("parameters", {})
+                if (len(shafts)==1 and obj.get("operation")=="tube" and hubs and
+                        {"inner_radius", "outer_radius", "height"} <= drum.keys() and
+                        abs(drum["inner_radius"]-shafts[0]["parameters"].get("radius",-1))<1e-6 and
+                        all(abs(h.get("parameters",{}).get("bore_radius",-1)-drum["outer_radius"])<1e-6 for h in hubs)):
+                    role, reason = "rotating","coaxial-drum-seat"
+            elif re.search("casing|cowl|stator|combustor|inlet_lip|flange|strut|duct|pipe|outlet_|guide|nozzle", name):
                 role = "stationary"
         if role != "rotating":
             key = "stationary" if role == "stationary" else "unresolved"
@@ -102,10 +117,16 @@ def shaft_layouts(receipt, shafts, density):
         z = float(props["centroid_mm"][2])
         shaft_name = "main_shaft" if "main_shaft" in layouts else next(iter(layouts))
         if engine and name.startswith(("compressor_", "turbine_")):
-            for candidate in ("high_pressure_shaft", "intermediate_pressure_shaft"):
-                if candidate in centers and centers[candidate][0] <= z <= centers[candidate][1]:
-                    shaft_name = candidate
-                    break
+            disk = spec.get(name if name.endswith("_disk") else name+"_disk", {})
+            bore = disk.get("parameters",{}).get("bore_radius")
+            options = [k for k,(a,b) in centers.items() if k != "main_shaft" and a <= z <= b]
+            if options:
+                def fit(k):
+                    radius = spec[k]["parameters"].get("outer_radius",0)
+                    return abs(bore-radius) if bore is not None else -radius
+                shaft_name = min(options, key=fit)
+        if name in bearing_map:
+            shaft_name = bearing_map[name]
         if machine.get("family") == "civil_turbofan":
             shaft_name = solid.get("spool")
             if shaft_name not in layouts:
@@ -116,7 +137,7 @@ def shaft_layouts(receipt, shafts, density):
         audit["included_count"] += 1
         if name.endswith("_bearing_inner_race"):
             layout["supports"].append(z*.001)
-        if name.startswith("shaft_step_") and obj["operation"] == "tube":
+        if (name.startswith("shaft_step_") or reason=="coaxial-drum-seat") and obj["operation"] == "tube":
             p = obj["parameters"]
             a = obj["position"][2]
             base = spec[shaft_name]["parameters"].get("radius")

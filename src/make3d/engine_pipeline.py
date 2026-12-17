@@ -9,7 +9,7 @@ def build_engine_sketch(image_path,prompt,out,*,progress=None,endpoint=None,mode
                         allow_axial_fallback=False,labeled_turbofan=False,**kwargs):
     from .engine_structure import analyze_engine_structure,save_structure_analysis
     from .engine_detail import build_structure_concept
-    from .cad import export_cad
+    from .engine_support import complete_engine, export_engine, read_paths, update_coverage
 
     notify=progress or (lambda message:None)
     out=Path(out).resolve();out.mkdir(parents=True,exist_ok=True)
@@ -57,14 +57,19 @@ def build_engine_sketch(image_path,prompt,out,*,progress=None,endpoint=None,mode
         if corroborated_turbofan:
             coverage['structure_gate_labeled_turbofan_fallback'] = True
             coverage['structure_gate_labeled_turbofan_basis'] = 'The image label and engine-core observations agree with the recognized inlet, core casing and exhaust. Row counts remain conceptual.'
-        exported=export_cad(spec,out/'model',part_steps=True)
+        spec=complete_engine(spec)
+        update_coverage(spec,coverage)
+        exported=export_engine(spec,out/'model')
+        paths=read_paths(exported)
+        coverage['support_frames']={'source':'inferred-from-free-shaft-stations',
+                                    'routes':paths,'design_verified':False}
         files.update(exported)
         result={'status':'complete','workflow':'engine_structure','input':files.get('structure_input'),
                 'image':analysis['metrics'].get('image'), 'spec':spec,'files':files,
                 'metrics':{'source':'skill-guided-local-vision-and-structural-concept-CAD',
                            'model':model,'interpretation':'根据部件识别和明确的概念比例生成，隐藏结构与尺度仍待核实。',
                            'observed_features':[c['family'] for c in graph['components'] if c['status']=='observed']},
-                'recipe':None,'concept_only':True,'weights_updated':False}
+                'recipe':None,'concept_only':True,'weights_updated':False,'load_paths':paths}
     result.update(structure_graph=graph,structure_gate=analysis['gate'],skill_ids=analysis['skill_ids'],
                   geometry_coverage=coverage,complete_reproduction_verified=False,
                   structure_metrics=analysis['metrics'])

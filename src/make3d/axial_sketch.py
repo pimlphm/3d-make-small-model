@@ -326,6 +326,7 @@ def generate_axial_recipe(image_path, prompt="", *, endpoint=None, model=DEFAULT
 def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
     """Export recipe, expanded CAD and separate model/tool provenance."""
     from .concept import compile_concept_recipe, expand_concept_recipe, export_concept_recipe
+    from .engine_support import read_paths
     from .sketch_profile import extract_axial_profile, save_profile_overlay
 
     out = Path(out).resolve()
@@ -367,7 +368,7 @@ def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
                    "workflow": "axial_assembly", "recipe": recipe, "spec": spec, "metrics": metrics,
                    "expanded_axial_recipe": expansion["axial_recipe"], "measured_profile": measured_profile,
                    "profile_measurement": profile_measurement,
-                   "files": files, "receipt": str(receipt_path), "concept_only": True, "weights_updated": False,
+                   "files": files, "load_paths": read_paths(files), "receipt": str(receipt_path), "concept_only": True, "weights_updated": False,
                    "procedural_tool": {"name": "semantic-axial-concept", "tool_version": 3 if recipe["model_kind"] == "turbofan" else 1,
                                        "neural_reconstruction": False, "recipe_sha256": _digest(recipe),
                                        "expanded_spec_sha256": _digest(spec),
@@ -389,13 +390,14 @@ def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
         raise
 
 
-def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, model=DEFAULT_MODEL, seed=0, selection=None, vision_only=False, **kwargs):
+def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, model=DEFAULT_MODEL, seed=0,
+                      selection=None, vision_only=False, bare_shaft=False, **kwargs):
     """Select the workflow from the actual image, then invoke the chosen tool."""
     if not prompt.strip() and selection is None and not vision_only:
         from .shaft_profile import trace_shaft_profile, build_shaft_sketch
         trace = trace_shaft_profile(image_path)
         if trace is not None:
-            return build_shaft_sketch(image_path, out, profile=trace, progress=progress)
+            return build_shaft_sketch(image_path, out, profile=trace, progress=progress, bare_shaft=bare_shaft)
         from .radial_profile import trace_radial_profile, build_radial_sketch
         radial = trace_radial_profile(image_path)
         if radial is not None:

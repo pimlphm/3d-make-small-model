@@ -51,7 +51,7 @@ def analysis(value):
             "skill_ids":["engine-evidence"],"weights_updated":False}
 
 
-def fake_export(spec, output, *, part_steps=False):
+def fake_export(spec, output, *, part_steps=False, parts_validator=None):
     assert part_steps
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     model=output/'model.json';model.write_text(json.dumps(spec),encoding='utf-8')
@@ -289,6 +289,22 @@ def test_perspective_pipeline_never_uses_bilateral_section_extraction_and_preser
     assert stored_analysis['metrics']['attempts']==recognition['metrics']['attempts']
     assert hashlib.sha256(Path(receipt['files']['structure_input']).read_bytes()).digest()==hashlib.sha256(image.read_bytes()).digest()
     assert json.loads(Path(receipt['receipt']).read_text(encoding='utf-8'))['structure_graph']==recognition['graph']
+
+
+def test_inferred_frames_replace_observed_bearing_envelopes_without_double_counting():
+    from make3d.engine_support import complete_engine, routes_for, update_coverage
+    value=graph()
+    value['components'][-1]=component('bearing','bearing',count=[1,1],basis='annotation')
+    raw,coverage=build_structure_concept(value)
+    spec=complete_engine(raw)
+    update_coverage(spec,coverage)
+    assert len(routes_for(spec))==4
+    names={p['name'] for p in spec['parts']}
+    assert not any(name.startswith("bearing_") for name in names)
+    item=next(row for row in coverage["component_coverage"] if row["family"]=="bearing")
+    assert set(item["geometry_groups"])<=names
+    assert item["generated_family_instance_count"]==4 and not item["count_range_satisfied"]
+    assert complete_engine(spec)==spec
 
 
 @pytest.mark.parametrize('kind',['turbofan','axial_compressor','axial_turbine'])

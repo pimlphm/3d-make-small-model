@@ -6,14 +6,15 @@ from .cad import airfoil_section_coordinates
 from .blade_geometry import _section_coordinates, attachment_metrics
 
 
-def _blade(p, profiled):
+def _blade(p, profiled, cuts=()):
     # Reuse the section construction of the final loft. Smaller spanwise
     # sampling and straight triangulation suffice while STEP is validating.
     profile=[]
     if profiled:
         span=p["tip_radius"]-p["root_radius"]
         t0=-attachment_metrics(p)["root_embed_effective_mm"]/span
-        for t in (t0,0.,.14,.30,.50,.70,.86,1.):
+        stations = (0.,.14,.30,.50,.70,.86,1.)
+        for t in (stations if cuts else (t0,*stations)):
             r=p["root_radius"]+span*t
             up,low,edge,*_=_section_coordinates(p,t,r,samples=12)
             row=np.asarray(up+[edge]+low[:-1],float)
@@ -25,6 +26,16 @@ def _blade(p, profiled):
             a,b=airfoil_section_coordinates(p,t)
             profile.append(a+b[:-1])
     verts=np.asarray(profile,dtype=float)
+    for cut in cuts:
+        # Project the contact end to the same meridian used by the OCC trim.
+        if cut["operation"]=="cylinder":
+            end=verts[0]
+            radius=cut["parameters"]["radius"]
+        else:
+            rail=np.asarray(cut["parameters"]["profile"])
+            end=verts[0] if rail[-1,0]==0 else verts[-1]
+            radius=np.interp(end[:,2],rail[:-2,1],rail[:-2,0])
+        end[:,1]=np.sqrt(np.maximum(0,radius**2-end[:,0]**2))
     rows,n=verts.shape[:2]
     i=np.arange(n*(rows-1))
     j=(i+1)%n+i//n*n
@@ -41,8 +52,13 @@ def _solid(part):
     from trimesh.creation import revolve
     p=part["parameters"]
     op=part["operation"]
-    if op in {"profiled_blade_row","airfoil_blade_row"}:
-        v,f=_blade(p,op=="profiled_blade_row")
+    if op in {"profiled_blade_row","airfoil_blade_row","cylinder_row"}:
+        if op=="cylinder_row":
+            from trimesh.creation import cylinder
+            roller=cylinder(p["radius"],p["height"],sections=24)
+            v,f=roller.vertices+[p["orbit_radius"],0,p["height"]/2],roller.faces
+        else:
+            v,f=_blade(p,op=="profiled_blade_row",part.get("cuts",()))
         angles=np.arange(p["count"])*2*np.pi/p["count"]
         c,s=np.cos(angles),np.sin(angles)
         transforms=np.zeros((len(angles),3,3))
@@ -77,7 +93,13 @@ def axial_preview(spec,out):
     import trimesh
     scene=trimesh.Scene()
     for part in spec["parts"]:
-        if any(part.get("rotation",[])) or part.get("cuts"):
+        if any(part.get("rotation",[])):
+            return None
+        # The preview omits drilled holes only on the new support flanges.
+        allowed={"profiled_blade_row":{"cylinder"},"airfoil_blade_row":{"revolve"}}
+        if part["name"].endswith("_mount"):
+            allowed["revolve"]={"cylinder_row"}
+        if any(c["operation"] not in allowed.get(part["operation"],()) for c in part.get("cuts",())):
             return None
         vertices,faces=_solid(part)
         mesh=trimesh.Trimesh((vertices+np.asarray(part["position"]))/1000,faces,process=False)

@@ -5,7 +5,10 @@ let isBusy = false;
 let sketchSubmission = false;
 let workspaceVersion = 0;
 let displayModel = () => {};
+import {loadPanel} from './load-path.js';
 let clearViewer = () => {};
+let pathView=()=>{};
+const pathPanel=loadPanel((...args)=>pathView(...args));
 let highlightModel = () => {}, isolateJoint = () => {};
 let setTransientFrame = () => {}, setMotionModel = () => {}, playFault = () => {};
 let partialJob, previewGLB, displayReady=false, lastSelectedInput;
@@ -74,6 +77,7 @@ function hideModelOutput() {
   faults.clear();partialJob=previewGLB=undefined;displayReady=false;
   $('refine-sketch').hidden=true;
   closeDrawing();
+  pathPanel.clear();
   clearViewer();
   selectedParts = [];
   machineInspector?.clear();
@@ -180,7 +184,7 @@ function showDynamics(model) {
   }
   const types = {'shaft-beam':'轴系梁单元', 'solid-hex8':'八节点实体单元'};
   const roles = model.rotor_parts;
-  const scope = roles ? ' · 计入 ' + roles.included_count + ' 件' + (roles.unresolved_count ? ' · ' + roles.unresolved_count + ' 件归属待核' : '') :
+  const scope = roles ? ' · 转动 ' + roles.included_count + ' 件 · 静止及支承 ' + roles.stationary_count + ' 件' + (roles.unresolved_count ? ' · ' + roles.unresolved_count + ' 件归属待核' : '') :
     (model.model_type === 'shaft-beam' ? ' · 旧版光轴模型' : ' · 静止工况');
   dynamicsStatus((types[model.model_type] || '有限元') + ' · 概念仿真' + scope, 'complete');
   const metrics = $('auto-fe-metrics'); metrics.replaceChildren();
@@ -284,6 +288,7 @@ async function showResult(result, jobId, version) {
   $('result-nav').hidden = false;
   $('auto-fe').hidden = false;
   showDynamics(result.dynamics);
+  pathPanel.show(result);
   faults.show(jobId,result.dynamics);
   if (lastSelectedInput===selectedFile && selectedFile && !/\.dxf$/i.test(selectedFile.name))
     $('refine-sketch').hidden=false;
@@ -600,7 +605,7 @@ async function submitSketch(detailed=false) {
     lastSelectedInput=file;
     const dxf=/\.dxf$/i.test(file.name);
     const family=$('machine-family').value;
-    await submit('/api/jobs', {image_base64, detailed, workflow:dxf?'shaft_dxf':'auto', ...(!dxf && family ? {family} : {})}, version);
+    await submit('/api/jobs', {image_base64, detailed, bare_shaft:$('bare-shaft').checked, workflow:dxf?'shaft_dxf':'auto', ...(!dxf && family ? {family} : {})}, version);
   } catch (error) { if (workspaceVersion === version) jobFailed(error.message); }
 }
 $('shaft-calibrate').addEventListener('submit', event=>{
@@ -643,7 +648,8 @@ $('matrix-toggle').addEventListener('click', () => {
 $('clear-workspace').addEventListener('click', () => {
   resetWorkspace();
   const url = new URL(location.href);
-  url.searchParams.delete('job');
+  for(const key of ['job','path','fault','view','focus']) url.searchParams.delete(key);
+  $('bare-shaft').checked=false;
   url.hash = '';
   window.history.replaceState(null, '', url);
   window.dispatchEvent(new Event('make3d:clear'));
@@ -781,7 +787,49 @@ async function initViewer() {
     camera.near = Math.max(size / 5000, .0001); camera.far = size * 100; camera.updateProjectionMatrix();
     controls.target.copy(target); controls.minDistance = span * .002; controls.maxDistance = size * 12; controls.update();
   };
+  // Filter actual GLB occurrences. No change to the geometry or solution.
+  pathView = (kind,route,model,spec,title)=>{
+    if(!root || !spec)return;
+    const groups=new Set(spec.parts.map(p=>p.name));
+    const scope=new Set(route.groups);
+    const rotating=new Set(Object.keys(model?.motion_groups||{}));
+    if(!rotating.size) for(const k of route.groups) {
+      rotating.add(k);
+      if(k.endsWith('_inner_race'))break;
+    }
+    const visible=[], lit=[];
+    for(const e of meshEntries) {
+      const k=e.names.map(n=>groups.has(n)?n:n.replace(/_\d{3,}$/,'')).find(n=>groups.has(n));
+      const match=kind==='all' || (kind==='rotor'?rotating.has(k):
+        kind==='fixed'?k && !rotating.has(k):kind==='path'?scope.has(k):k===kind);
+      e.pathLabel=match && kind==='path' && k!==route.groups[0]?title(k):null;
+      if(match) visible.push(e);
+      if(match && kind==='path' && !rotating.has(k))lit.push(...e.names.slice(0,1));
+    }
+    if(!visible.length){pathPanel.mark('all');return;}
+    if(axial.active)changeView('exterior');
+    if(playing)document.querySelector('.tv-play')?.click();
+    faults.release();
+    rotor?.reset();
+    $('explode').value=0;
+    const selected=new Set(visible);
+    for(const e of meshEntries) {
+      e.mesh.position.copy(e.position);
+      e.mesh.visible=selected.has(e);
+    }
+    isolated=kind!=='all';jointFocus=false;
+    $('restore-assembly').hidden=!isolated;
+    if(responseOverlay)responseOverlay.group.visible=!isolated;
+    highlightModel(lit,true);
+    changeView(kind==='path'||kind==='fixed'?'section':'exterior');
+    if(kind==='path')axial.focusPath(route);
+    host.dataset.scope=kind;
+    host.dataset.shown=String(visible.length);
+    invalidate();
+  };
   isolateJoint = names => {
+    pathPanel.mark('all');
+    host.dataset.scope='all';
     if (!root || (!isolated && !names.length)) return;
     if (axial.active) changeView('exterior');
     faults.release();
@@ -947,6 +995,7 @@ async function initViewer() {
     invalidate();
   };
   clearViewer = () => {
+    delete host.dataset.scope;delete host.dataset.shown;
     axial.reset(); markPreset('exterior'); modelSpec=undefined;
     modelVersion += 1;
     setTransientFrame(null);
@@ -994,7 +1043,7 @@ async function initViewer() {
       let ancestor = obj;
       while (ancestor && ancestor !== root) { names.push(ancestor.name); ancestor = ancestor.parent; }
       const hierarchyName = names.join(' ');
-      const shell = /casing|housing|volute|stator_frame|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|bypass_nozzle|cover|_scroll|crossflow_guide|cylinder_\d\d|joint_\d\d|_chest|exhaust_hood|bellmouth|compressor_neck|exhaust_neck/i.test(hierarchyName);
+      const shell = /casing|_case|outer_shell|_shell|housing|volute|stator_frame|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|bypass_nozzle|cover|_scroll|crossflow_guide|cylinder_\d\d|joint_\d\d|_chest|exhaust_hood|bellmouth|compressor_neck|exhaust_neck/i.test(hierarchyName);
       // Weld triangulation duplicates before averaging render normals; CAD files retain their exact faces.
       if (largeAssembly) {
         if (!obj.geometry.hasAttribute('normal')) obj.geometry.computeVertexNormals();
@@ -1074,6 +1123,10 @@ if (requestedJob && !isBusy && !activeJob && [...$('history').options].some(opti
   // job still starts with an empty viewport.
   const request = new URLSearchParams(location.search), type = request.get('view');
   const preset = request.get('fault');
+  if ($('history').value===requestedJob && !$('load-panel').hidden && request.has('path')) {
+    const slot=Number(request.get('path'));
+    if(Number.isInteger(slot) && slot>=0 && slot<$('path-station').options.length) pathPanel.choose(slot);
+  }
   if ($('history').value===requestedJob && !$('fault-nav').hidden &&
       ['unbalance','misalignment','support','rub'].includes(preset)) {
     $('fault-kind').value=preset;

@@ -46,7 +46,7 @@ def measure_volume(shape):
                 "estimated_relative_error":0.,"successive_relative_change":0.,
                 "relative_change_limit":5e-7,"estimates":[]}
     estimates=[]
-    for eps in (1e-7,1e-9):
+    for eps in (1e-7,1e-9,1e-11):
         properties=GProp_GProps()
         error=BRepGProp.VolumePropertiesGK_s(shape.wrapped,properties,
                     Eps=eps,OnlyClosed=True,IsUseSpan=True)
@@ -55,8 +55,13 @@ def measure_volume(shape):
             raise ValueError("Adaptive solid-volume integration failed")
         estimates.append({"requested_relative_tolerance":eps,"volume_mm3":volume,
                           "estimated_relative_error":error})
-    change=abs(estimates[-1]["volume_mm3"]-estimates[-2]["volume_mm3"])/volume
-    if change>5e-7 or error>1e-7:
+        # A tightly fitted cylindrical blade-seat trim can leave a difficult
+        # spline span. Refine once more only when the first pair disagrees.
+        if len(estimates)>=2:
+            change=abs(estimates[-1]["volume_mm3"]-estimates[-2]["volume_mm3"])/volume
+            if change<=5e-7 and error<=1e-7:
+                break
+    else:
         raise ValueError("Solid-volume integration did not converge within the required numerical tolerance")
     return {"method":"adaptive_gauss_kronrod_bspline_spans","volume_mm3":volume,
             "estimated_relative_error":error,"successive_relative_change":change,

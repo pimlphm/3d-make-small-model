@@ -231,7 +231,6 @@ _KIT_SHA256 = "18d728d1ac4aa23ebfb4f65dad6e6809dfbc9e5496da792d337ed4beca65e53d"
 
 def _example_files(spec, out, progress):
     """Load a known checked example, or return None to rebuild the current recipe."""
-    import shutil
     from zipfile import ZipFile
     from .cad import _sha
     filename = "civil-turbofan.zip"
@@ -255,9 +254,12 @@ def _example_files(spec, out, progress):
             progress("载入已校验的整机与单件 STEP")
         for name in names.values():
             path=dest/name
+            digest=hashlib.sha256()
             with kit.open(name) as source, path.open("wb") as target:
-                shutil.copyfileobj(source,target,1024*1024)
-            if name!="validation.json" and _sha(path)!=report["sha256"][name]:
+                while chunk := source.read(4*1024*1024):
+                    digest.update(chunk)
+                    target.write(chunk)
+            if name!="validation.json" and digest.hexdigest()!=report["sha256"][name]:
                 raise ValueError("示例实体文件校验失败")
         return {k:str(dest/name) for k,name in names.items()}
 
@@ -275,6 +277,8 @@ def build_civil_turbofan(out, *, progress=None):
                  module_counts=dict(totals),physical_count=sum(totals.values()),
                  design_count=len({c["part_no"] for c in components}),
                  engineering_design_verified=False,limitations=spec["assumptions"])
+    from .civil_paths import verified_civil_routes
+    machine["load_paths"] = verified_civil_routes()
     receipt=out/"sketch-receipt.json"
     result=dict(status="complete",workflow="rotating_machine",machine=machine,spec=spec,files=files,
                 receipt=str(receipt),concept_only=True,weights_updated=False,

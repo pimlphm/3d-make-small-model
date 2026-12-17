@@ -87,6 +87,8 @@ def steam_turbine(layout, counts):
         outer = layout.bearing(name, z, .044*length)
         layout.tube(name+"_pedestal", label+"轴承座", outer+.079*r, outer, z, .044*length, _STATIONARY)
         start = .08*length if name=="front" else .889*length
+        layout.tube(name+"_mount", label+"端盖安装法兰", wall+.075*r, wall, start,
+                    .031*length, _STATIONARY, cuts=_bolt_circle(wall+.037*r,.012*r,12,-.01*length,.04*length))
         layout.tube(name+"_chest_end", label+"汽封端盖", wall, shaft+.063*r,
                     start, .031*length, _STATIONARY)
     layout.clearance["gland_to_shaft_radial"] = .063*r
@@ -244,6 +246,9 @@ def turbocharger(layout, counts):
         layout.tube(label+"_bearing_seat", "轴承座", .430*r, outer, z, .071*length, _STATIONARY)
     layout.tube("bearing_cartridge", "中间支承壳体", .506*r, .430*r,
                 .325*length, .35*length, _SHELL)
+    for side,z in (("front",.356),("rear",.618)):
+        layout.tube(side+"_mount", "中间支承安装法兰", .59*r, .506*r, z*length, .024*length,
+                    _STATIONARY, cuts=_bolt_circle(.55*r,.012*r,8,-.004*length,.03*length))
     for i in range(4):
         layout.tube(f"bearing_fin_{i+1}", "支承壳散热环", .548*r, .506*r,
                     (.39+.068*i)*length, .014*length, _STATIONARY)

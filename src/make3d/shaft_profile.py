@@ -362,7 +362,8 @@ def _overlay(source, output, profile, machine):
     page.save(output, format="PNG")
 
 
-def build_shaft_sketch(image_path, out, *, profile=None, progress=None, overall_length_mm=None):
+def build_shaft_sketch(image_path, out, *, profile=None, progress=None, overall_length_mm=None,
+                       bare_shaft=False):
     """Build the same receipt and checked STEP/GLB/part archive used by other rotating machines."""
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -375,24 +376,53 @@ def build_shaft_sketch(image_path, out, *, profile=None, progress=None, overall_
         raise ValueError("草图已变化，请重新提取轴段。")
     schematic = out / "machine-input.png"
     schematic.write_bytes(base64.b64decode(encoded))
-    return _export_shaft(schematic, image, out, profile, progress, overall_length_mm)
+    return _export_shaft(schematic, image, out, profile, progress, overall_length_mm, bare_shaft=bare_shaft)
 
 
-def _export_shaft(schematic, image, out, profile, progress, overall_length_mm):
+def _validate_assembly(parts, machine, measured):
+    # The source contour describes only the original shaft and disks.
+    audit = _check_parts([p for p in parts if p.group in measured], machine["stations"])
+    if machine.get("load_paths"):
+        from .load_path import audit_routes
+        from .solid_connections import verify_connections
+        # The radial envelope is verified on the exact axial profile in
+        # shaft_support. Check the resulting solids for overlaps, isolated
+        # stator parts, unintended rotor contacts and all roller tangencies.
+        components = machine["components"]
+        if len(parts) != sum(c["count"] for c in components):
+            raise ValueError("支承装配实体清单不完整。")
+        audit["connections"] = verify_connections(parts, components)
+        audit["rotating_solids"] = sum(c["count"] for c in components if c["role"] == "rotating")
+        audit["stationary_solids"] = len(parts) - audit["rotating_solids"]
+        audit["load_paths"] = audit_routes(parts, machine["load_paths"])
+    return audit
+
+
+def _export_shaft(schematic, image, out, profile, progress, overall_length_mm, *, bare_shaft=False):
     vector = profile.get("source_format") == "DXF"
     try:
         spec, machine = compile_shaft_profile(profile, overall_length_mm=overall_length_mm)
+        machine["bare_shaft"] = bool(bare_shaft)
+        measured = {p["name"] for p in spec["parts"]}
+        if not bare_shaft:
+            from .shaft_support import add_stationary_frame
+            spec = add_stationary_frame(spec, machine)
         if progress:
-            progress(f"正在生成{machine['family_label']}的 {len(machine['stations'])} 段回转轮廓")
+            extra = "，校核两端支承和机匣" if machine.get("load_paths") else ""
+            progress(f"正在生成{machine['family_label']}的 {len(machine['stations'])} 段回转轮廓{extra}")
         files = export_cad(spec, out / "model", part_steps=True,
-                           parts_validator=lambda parts: _check_parts(parts, machine["stations"]))
+                           parts_validator=lambda parts: _validate_assembly(parts, machine, measured))
         validation = json.loads(Path(files["report"]).read_text(encoding="utf-8"))
         machine["geometry_verification"] = validation["assembly_geometry"]
+        if machine.get("load_paths"):
+            # Also recover the audited interfaces when a checked CAD snapshot is reused.
+            machine["load_paths"] = machine["geometry_verification"]["load_paths"]
         machine["source_dxf_sha256" if vector else "source_image_sha256"] = image["original_sha256"]
         recipe, report, receipt = out/"machine-recipe.json", out/"machine-report.json", out/"sketch-receipt.json"
         overlay = out/"profile-overlay.png"
         _overlay(schematic, overlay, profile, machine)
-        _write(recipe, {"family": machine["family"], "profile": profile, "overall_length_mm": overall_length_mm})
+        _write(recipe, {"family": machine["family"], "profile": profile,
+                        "overall_length_mm": overall_length_mm, "bare_shaft": bare_shaft})
         _write(report, machine)
         result = {"status": "complete", "workflow": "rotating_machine", "input": str(schematic),
                   "image": image, "machine": machine, "spec": spec, "receipt": str(receipt),

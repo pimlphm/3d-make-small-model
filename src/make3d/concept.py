@@ -228,6 +228,8 @@ def compile_concept_recipe(recipe: dict, profile: dict | None = None) -> dict:
                 working[group["kind"] + "_start_fraction"] = group["start_z"] / working["length_mm"]
                 working[group["kind"] + "_end_fraction"] = group["end_z"] / working["length_mm"]
         cad = compile_engine_geometry(working, profile=profile)
+        from .engine_support import complete_engine
+        cad = complete_engine(cad)
         cad["assumptions"] += [
             "Length, maximum diameter and compressor/turbine rotor-stage counts are preserved exactly from the original semantic recipe.",
             "The expanded axial recipe records feasibility projections; the profiled engine backend supplies the final geometry. Image-measured row centers and contours override unmeasured semantic proportion guesses when available.",
@@ -250,15 +252,16 @@ def compile_concept_recipe(recipe: dict, profile: dict | None = None) -> dict:
         for note in cad["assumptions"]
     ]
     cad["assumptions"].append("All cover and combustor-wall geometry is complete around 360 degrees. A preview transparency setting does not remove physical casing material.")
-    return validate_cad(cad)
+    from .engine_support import complete_engine
+    return complete_engine(validate_cad(cad))
 
 
 def export_concept_recipe(recipe: dict, output_dir: str | Path, profile: dict | None = None) -> dict[str, str]:
     """Export actual CAD plus source facts, expanded recipe and correction receipt."""
-    from .cad import export_cad
+    from .engine_support import export_engine
     expanded = expand_concept_recipe(recipe)
     cad = compile_concept_recipe(expanded["recipe"], profile=profile)
-    files = export_cad(cad, output_dir, part_steps=True)
+    files = export_engine(cad, output_dir)
     folder = Path(files["model_json"]).parent
     artifacts = {"semantic_recipe": ("semantic-recipe.json", expanded["recipe"]),
                  "axial_recipe": ("expanded-axial-recipe.json", expanded["axial_recipe"])}

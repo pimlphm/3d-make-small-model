@@ -317,9 +317,12 @@ def _gas_turbine(layout, counts):
     for prefix, location in (("front", .045), ("rear", .915)):
         z = location*l
         outer = layout.bearing(prefix, z, .035*l)
+        layout.tube(prefix+"_bearing_housing", "轴承座", outer+.027*r, outer, z, .035*l, _STATIONARY)
+        layout.tube(prefix+"_mount", "承力安装法兰", 1.09*r, r, z, .035*l, _STATIONARY,
+                    cuts=[_bores(1.047*r, .014*r, -.003*l, .041*l, 12)])
         for i in range(4):
             _seated_strut(layout, f"{prefix}_bearing_strut_{i+1}", "轴承径向支撑",
-                          outer, .948*r, .038*r, math.pi*i/2, z, .035*l)
+                          outer+.027*r, .948*r, .038*r, math.pi*i/2, z, .035*l)
     _axial_stages(layout, "compressor", .105, .387, counts["compressor_stages"], rotor_tip=.870*r, blade_count=26)
     _axial_stages(layout, "power_turbine", .630, .883, counts["turbine_stages"], rotor_tip=.865*r, blade_count=22)
     layout.tube("combustor_outer_liner", "燃烧室外衬", .861*r, .833*r, .420*l, .174*l, _HOT)
@@ -434,6 +437,9 @@ def _motor(layout):
     _ties(layout, "motor", "机座端盖", bolt_circle, .009*r, .120*l, .877*l)
     for prefix, z in (("front", .120*l), ("rear", .834*l)):
         outside = layout.bearing(prefix, z, .043*l)
+        layout.tube(prefix+"_mount", "机座安装法兰", 1.105*r, r,
+                    (.196 if prefix=="front" else .766)*l, .036*l, _STATIONARY,
+                    cuts=[_bores(1.055*r, .018*r, -.005*l, .046*l, 8)])
         cover = "前端盖" if prefix == "front" else "后端盖"
         layout.tube(prefix+"_end_cover", cover, r, outside, z, .043*l, _STATIONARY, cuts=[drill])
     layout.add("terminal_saddle", "接线盒曲面安装座", "box", {"size": [.48*r,.16*r,.17*l]},
@@ -593,8 +599,11 @@ def _check_running_clearance(parts, report):
                 raise ValueError(f"转静实体间隙不足：{moving.name} / {fixed.name}。")
             if tightest is None or clearance < tightest[0]:
                 tightest = (clearance, moving.name, fixed.name)
+    from .load_path import catalog_routes
+    joints = verify_connections(parts, report["components"])
+    joints["load_paths"] = catalog_routes(parts, report, joints)
     return {"stationary_solids": len(stator), "rotating_solids": len(rotor), "bounds_rejected_pairs": len(stator)*len(rotor)-exact_checks-rolling_checks,
-            "intentional_roller_pairs": rolling_checks, "connections":verify_connections(parts,report["components"]),
+            "intentional_roller_pairs": rolling_checks, "connections":joints,
             "exact_brep_pairs_checked": exact_checks, "minimum_exact_clearance_mm": tightest[0] if tightest else None,
             "minimum_exact_clearance_pair": list(tightest[1:]) if tightest else None,
             "scope": "Rotating versus stationary parts, using separating bounds and exact B-rep distances."}
@@ -607,6 +616,7 @@ def export_rotating_machine(recipe, output_dir):
                        parts_validator=lambda parts: _check_running_clearance(parts, report))
     geometry = json.loads(Path(files["report"]).read_text(encoding="utf-8"))["assembly_geometry"]
     report["geometry_verification"] = geometry
+    report["load_paths"] = geometry["connections"]["load_paths"]
     content = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False).encode("utf-8")
     signature = hashlib.sha256(content).hexdigest()[:16]
     target = Path(files["step"]).with_name(f"machine-report-{signature}.json")

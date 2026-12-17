@@ -97,6 +97,7 @@ def inferred_axial_recipe(path):
 
 def _axial_model(path,out,solution,notify,on_preview=None):
     from .concept import compile_concept_recipe, export_concept_recipe
+    from .engine_support import read_paths
     from .sketch_profile import save_profile_overlay
     from .sketch import prepare_image
     recipe,trace=solution
@@ -117,13 +118,13 @@ def _axial_model(path,out,solution,notify,on_preview=None):
     files["profile_overlay"]=str(save_profile_overlay(path,trace,out/"measured-profile-overlay.png"))
     return dict(workflow="axial_assembly",recipe=recipe,spec=spec,measured_profile=trace,
                 profile_measurement={"status":"accepted","scale":"nominal-unscaled"},
-                files=files,image=prepare_image(path)[1],input=str(path),concept_only=True,weights_updated=False,
+                files=files,load_paths=read_paths(files),image=prepare_image(path)[1],input=str(path),concept_only=True,weights_updated=False,
                 metrics={"source":"bilateral-row-fit","estimated_dimensions":True,
                          "interpretation":"由对称轮廓和相对的叶片边缘推断轴向装配。全长与直径未标定。",
                          "observed_features":[f"前排 1 组、中间 {c} 排、后部 {t} 排"]})
 
 
-def _direct(path,out,progress):
+def _direct(path,out,progress,bare_shaft=False):
     from .shaft_profile import trace_shaft_profile, build_shaft_sketch
     from .radial_profile import trace_radial_profile, build_radial_sketch
     from .hand_workflow import try_hand_profile
@@ -131,7 +132,8 @@ def _direct(path,out,progress):
         try:
             profile=trace(path)
             if profile is not None:
-                return build(path,out,profile=profile,progress=progress)
+                return build(path,out,profile=profile,progress=progress,
+                             **({"bare_shaft":bare_shaft} if trace is trace_shaft_profile else {}))
         except (ArithmeticError, ValueError, RuntimeError, IndexError):
             continue
     return try_hand_profile(path,out,progress=progress)
@@ -170,7 +172,7 @@ def _family_from_view(path, out, family, ratio, progress, features):
 
 
 def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model=DEFAULT_MODEL,
-                       family=None,detailed=False,on_preview=None):
+                       family=None,detailed=False,on_preview=None,bare_shaft=False):
     """Trace known geometry first, then run independent vision and profile work together."""
     from .axial_sketch import classify_sketch, build_auto_sketch
     from .rotating_machines import MACHINE_FAMILIES
@@ -199,7 +201,7 @@ def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model
                 if axial:
                     stage.append("bilateral-rows")
                     return finish(_axial_model(image_path,out,axial,notify,on_preview))
-                direct=_direct(image_path,out,notify)
+                direct=_direct(image_path,out,notify,bare_shaft)
             except Exception as exc:
                 stage.append("profile:"+type(exc).__name__)
             else:
@@ -261,7 +263,7 @@ def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model
                        decision[0]["workflow"] in {"axial_assembly","gas_turbine_rotor"}):
         try:
             with sketch_window(max(.1,budget-(perf_counter()-started))):
-                result=build_auto_sketch(image_path,prompt,out,selection=decision,vision_only=True,**options)
+                result=build_auto_sketch(image_path,prompt,out,selection=decision,vision_only=True,bare_shaft=bare_shaft,**options)
             return finish(result)
         except Exception as exc:
             stage.append("detail:"+type(exc).__name__)
