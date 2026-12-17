@@ -26,6 +26,7 @@
   <aside aria-label="输入">
     <form id="sketch-form">
       <div class="family-chooser" id="family-chooser" hidden>
+        <button id="create-civil-turbofan" class="machine-template-quick" type="button" hidden>生成民用大涵道涡扇样机</button>
         <select id="machine-family" aria-label="机型"><option value="">自动识别机型</option></select>
         <button id="create-machine" type="button" hidden>生成示例</button>
         <button id="apply-machine" type="button" hidden>按此机型重建</button>
@@ -65,7 +66,8 @@
     </div>
     <nav id="result-nav" class="design-flow" aria-label="建模结果" hidden>
       <a href="#hand-profile" id="profile-nav" hidden>二维草图</a>
-      <a href="#machine-inspector" id="parts-nav" hidden>零件</a>
+      <a href="#drawing-catalog" id="drawing-catalog-nav" hidden>部件目录</a>
+      <a href="#machine-inspector" id="parts-nav" hidden>三维零件</a>
       <a href="#drawing-panel" id="drawing-nav" hidden>工程图</a>
       <a href="#auto-fe">动力学</a>
       <a href="#result">导出</a>

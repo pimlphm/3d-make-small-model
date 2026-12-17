@@ -106,6 +106,11 @@ def shaft_layouts(receipt, shafts, density):
                 if candidate in centers and centers[candidate][0] <= z <= centers[candidate][1]:
                     shaft_name = candidate
                     break
+        if machine.get("family") == "civil_turbofan":
+            shaft_name = solid.get("spool")
+            if shaft_name not in layouts:
+                raise ValueError("旋转实体缺少可追溯的轴系归属。")
+            reason = "explicit-civil-spool"
         layout = layouts[shaft_name]
         row.update(role="rotating", shaft=shaft_name, evidence=reason, station_m=z*.001)
         audit["included_count"] += 1

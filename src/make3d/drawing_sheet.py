@@ -85,7 +85,10 @@ def default_notes(receipt, group=None):
     name=(group or (receipt.get("machine") or {}).get("family") or
           (receipt.get("recipe") or {}).get("model_kind") or (receipt.get("structure_graph") or {}).get("engine_kind") or "").lower()
     p=(part or {}).get("parameters",{})
-    if op in {"bolt_row","nut_row"} and "radius" in p:
+    if not group and name=="civil_turbofan":
+        specific=["各总成及单件图号见装配实例表，逐项核对台套数量与装配位置。",
+                  "复核双轴同轴度、支承站位、机匣连接和各级间隙，附件内部待补充。"]
+    elif op in {"bolt_row","nut_row"} and "radius" in p:
         d=num(2*p["radius"])
         flats=num(1.85*p["radius"]*math.sqrt(3))
         if op=="bolt_row":
@@ -94,6 +97,16 @@ def default_notes(receipt, group=None):
         else:
             specific=[f"公称孔径 Ø{d} mm，六角对边 {flats} mm，复核支承面。",
                       "图示孔为螺纹包络，牙型、螺距、配合和强度等级待核定。"]
+    elif name.endswith("_washer"):
+        specific=["按内孔核对螺杆间隙和垫圈外径，核实支承面有效面积。","核对厚度、平面度和两端面平行度，孔口去毛刺。"]
+    elif op=="cylinder_row" and (part or {}).get("cuts"):
+        specific=["以套筒内孔和端面为基准，核对壁厚及内外圆的同轴度。","核实轴向定位和相邻件配合，复核边缘倒角及表面质量。"]
+    elif "_bracket" in name:
+        specific=["两侧圆柱座面依配合实体核对半径和中心距。","核查座面贴合、紧固方式与附件周边空间，避免局部干涉。"]
+    elif "seal" in name:
+        specific=["以内孔和定位端面复核封严环的径向尺寸与轴向宽度。","按配合位置核定封严间隙、圆度、端面跳动和表面结构。"]
+    elif "strut" in name and op=="airfoil_blade_row":
+        specific=["按内外环柱面复核支板两端配合弧面。","核对支板截面、安装角度和端部接合，按三维实体复核。"]
     elif any(word in name for word in ("_bolt","_nut","_stud")):
         specific=["复核螺纹公称尺寸、螺距、等级和支承端面。","核对安装孔与配合件，螺纹细节另行核定。"]
     elif "rollers" in name and op=="cylinder_row":

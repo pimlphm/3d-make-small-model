@@ -542,7 +542,7 @@ def _row_preview(part, recipe, tolerance, masters):
     CAD instances, B-rep bounds, inertias and STEP roundtrips remain independent.
     A pre-tilted local axis cannot be reproduced by a world-Z rotation.
     """
-    if (part.operation not in {"airfoil_blade_row", "profiled_blade_row"}
+    if (part.operation not in {"airfoil_blade_row", "profiled_blade_row", "cylinder_row", "bolt_row", "nut_row"}
             or any(recipe["rotation"][:2])):
         return _mesh(part, tolerance), tolerance, False
     if part.group not in masters:
@@ -571,10 +571,17 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
     B-rep STEP for each named solid in assembly coordinates. JSON stores the
     editable recipe. STL combines the closed component meshes.
     """
+    return _export_validated(validate_cad(spec), output_dir, part_steps=part_steps,
+                             parts_validator=parts_validator)
+
+
+def _export_validated(validated, output_dir, *, part_steps, parts_validator=None,
+                      sections=None, details=None, progress=None):
+    """Sections are only used for the built-in, separately validated civil assembly."""
     import cadquery as cq
     import numpy as np
     import trimesh
-    validated = validate_cad(spec)
+    notify = progress or (lambda text: None)
     payload = json.dumps(validated, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()
     output = Path(output_dir).resolve()
@@ -602,13 +609,24 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
         except (KeyError, json.JSONDecodeError, OSError) as exc:
             raise ValueError("Invalid CAD snapshot receipt") from exc
         return {key: str(snapshot / filename) for key, filename in filenames.items()}
-    parts = build_cad(validated)
+    if sections is None:
+        parts = build_cad(validated)
+    else:
+        parts = []
+        for block in sections:
+            notify("生成" + block["name"] + " · 已建 " + str(len(parts)) + " 件")
+            parts.extend(build_cad(block))
+        if len(parts) != len({p.name for p in parts}) or set(details) != {p.group for p in parts}:
+            raise ValueError("装配件名重复或总成明细不完整")
     assembly_geometry = parts_validator(parts) if parts_validator is not None else None
     assembly = cq.Assembly(name=validated["name"])
     scene, bom = trimesh.Scene(), []
     recipes = {recipe["name"]: recipe for recipe in validated["parts"]}
     mesh_masters = {}
-    for part in parts:
+    pattern_props = {}
+    for n, part in enumerate(parts):
+        if sections and n % 400 == 0:
+            notify(f"核对实体与网格 {n} / {len(parts)}")
         assembly.add(part.shape, name=part.name, color=cq.Color(*part.color))
         bounds = part.shape.BoundingBox()
         # Relative linear tolerance limits preview complexity without altering STEP.
@@ -617,11 +635,26 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
             tolerance = min(tolerance, .06)
         mesh, tolerance, reused = _row_preview(part, recipes[part.group], tolerance, mesh_masters)
         scene.add_geometry(mesh, node_name=part.name, geom_name=part.name)
+        if sections and reused and part.group in pattern_props:
+            # Identical members undergo a rigid rotation about the same global Z axis.
+            # Volume, area and circumferentially averaged inertia stay invariant.
+            volume,area,props = pattern_props[part.group]
+            theta = math.tau*int(part.name.rsplit("_",1)[1])/recipes[part.group]["parameters"]["count"]
+            x,y,z = props["centroid_mm"]
+            inertia = {**props, "centroid_mm":[x*math.cos(theta)-y*math.sin(theta),
+                                                x*math.sin(theta)+y*math.cos(theta),z]}
+        else:
+            volume=part.volume_integration["volume_mm3"] if part.volume_integration else part.shape.Volume()
+            area=part.shape.Area()
+            inertia=_inertia_properties(part.shape)
+            if sections and recipes[part.group]["position"][:2]==[0,0]:
+                pattern_props[part.group]=(volume,area,inertia)
         bom.append({"name": part.name, "group": part.group, "operation": part.operation,
-                    "volume_mm3": part.volume_integration["volume_mm3"] if part.volume_integration else part.shape.Volume(),
+                    **(details[part.group] if details else {}),
+                    "volume_mm3": volume,
                     **({"volume_integration":part.volume_integration} if part.volume_integration else {}),
-                    "area_mm2": part.shape.Area(),
-                    "axial_inertia": _inertia_properties(part.shape),
+                    "area_mm2": area,
+                    "axial_inertia": inertia,
                     "bounds_mm": [[bounds.xmin, bounds.ymin, bounds.zmin],
                                   [bounds.xmax, bounds.ymax, bounds.zmax]],
                     "color": part.color, "solid_valid": part.shape.isValid(),
@@ -637,10 +670,14 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
         (staging / "model.json").write_bytes(payload)
         # The documented metadata exporter retains explicit product names and
         # colours instead of depending on a CAD viewer's automatic node names.
+        if sections:
+            notify(f"导出整机 STEP · {len(parts)} 件")
         from cadquery.occ_impl.exporters.assembly import exportStepMeta
         if not exportStepMeta(assembly, str(staging / "model.step"), unit="MM"):
             raise ValueError("OpenCascade did not complete the STEP assembly export")
         # STEP re-import proves export integrity and checks each retained solid.
+        if sections:
+            notify("回读整机 STEP 并核对体积")
         imported = cq.importers.importStep(str(staging / "model.step"))
         solids = imported.solids().vals()
         if len(solids) != len(parts) or any(not s.isValid() for s in solids):
@@ -660,6 +697,8 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
             raise ValueError("STEP round-trip produced nonpositive volume")
         if not math.isclose(source_volume, roundtrip_volume, rel_tol=1e-6, abs_tol=.01):
             raise ValueError("STEP round-trip changed assembly volume")
+        if sections:
+            notify("写入全机三维模型和装配清单")
         (staging / "model.glb").write_bytes(scene.export(file_type="glb"))
         combined = trimesh.util.concatenate(tuple(scene.geometry.values()))
         combined.apply_scale(1000)
@@ -669,6 +708,8 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
         if len(loaded.geometry) != len(parts) or set(loaded.graph.nodes_geometry) != {part.name for part in parts}:
             raise ValueError("GLB round-trip changed the named parts")
         if part_steps:
+            if sections:
+                notify("逐件导出独立 STEP")
             _export_part_steps(parts, staging, digest)
         report = {"schema_version": 1, "model_name": validated["name"],
                   "spec_sha256": digest, "feature_count": len(validated["parts"]),
@@ -698,7 +739,8 @@ def export_cad(spec: dict, output_dir: str | Path, *, part_steps=False, parts_va
         except OSError:
             if not snapshot.exists():
                 raise
-            return export_cad(validated, output, part_steps=part_steps, parts_validator=parts_validator)
+            return _export_validated(validated, output, part_steps=part_steps, parts_validator=parts_validator,
+                                     sections=sections, details=details, progress=progress)
     finally:
         if staging.exists():
             if staging.resolve().parent != output:

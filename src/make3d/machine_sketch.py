@@ -30,6 +30,9 @@ The compiler fills geometry absent from the drawing. Do not infer manufacturing 
 def build_machine_template(family, out, *, progress=None):
     """Build a disclosed reference assembly without an image or an Ollama call."""
     out=Path(out).resolve()
+    if family == "civil_turbofan":
+        from .civil_turbofan import build_civil_turbofan
+        return build_civil_turbofan(out, progress=progress)
     recipe=template_recipe(family)
     out.mkdir(parents=True,exist_ok=True)
     if progress:

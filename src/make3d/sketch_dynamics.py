@@ -274,7 +274,8 @@ def build_sketch_dynamics(receipt, output, *, job_folder=None):
             built.append(part)
         assumptions += ["两节点 Timoshenko 梁按轴肩分段。径向简支取轴承内圈中心，缺失时假定在轴端。",
                         "盘、动叶等旋转附件采用周向平均的质量和惯量，轴向偏置按刚臂计入。机匣和静叶不进入轴系。",
-                        "多轴各自简支，按共用转速独立求解。压气机与涡轮按轴向覆盖区间估计轴属，未耦合轴间支承。"]
+                        ("多轴各自简支，轴属按装配清单指定。按共用转速独立求解，未耦合轴间支承。" if family=="civil_turbofan" else
+           "多轴各自简支，按共用转速独立求解。压气机与涡轮按轴向覆盖区间估计轴属，未耦合轴间支承。")]
         if audit["unresolved_count"]:
             assumptions.append(f'{audit["unresolved_count"]} 个实体归属或重叠范围未确定，未计入。详见零件去向表。')
         if audit["source"] != "CAD B-rep":

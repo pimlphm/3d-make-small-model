@@ -1,5 +1,4 @@
 """Generate and cache a 1:1 CAD drawing of the current assembly or one BOM item."""
-from collections import defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -173,6 +172,17 @@ def _schedule(s,receipt,group,groups,spans,stations,part,method):
         if rows:
             _table(s,"结构尺寸",("项目","代号","数值"),rows)
     else:
+        modules={}
+        for family in groups.values():
+            for entry in family:
+                if entry.get("module"):
+                    modules.setdefault(entry["module"],[]).append(entry)
+        if 1<len(modules)<=11 and sum(map(len,modules.values()))==sum(map(len,groups.values())):
+            rows=[(name,str(len({item["group"] for item in members})),str(len(members)))
+                  for name,members in modules.items()]
+            _table(s,f"整机明细    /    共 {len(groups)} 组    {sum(map(len,groups.values()))} 件",
+                   ("总成","零件组","装配件数"),rows)
+            return
         rows=[(label(k,receipt),str(len(items)),num(sum(i.get("volume_mm3",0) for i in items)/1000))
               for k,items in groups.items()]
         if len(rows)>8:
@@ -189,6 +199,10 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
     section=bool(views.get("section"))
     qty=len(groups[group]) if group and node is None else 1
     _titleblock(s, options, receipt, code, section, group, qty, node)
+    if node and groups[group][0].get("part_no"):
+        # Include the shared geometry ID and module, while retaining the unique occurrence name.
+        row=groups[group][0]
+        s.text(106,280,row["module"]+"  /  "+row["part_no"],3.5,fit=98)
     front=views["section"] if section else views["front"]
     top=views["top"]
     end=views["end"]
@@ -198,6 +212,8 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
     def end_xy(x,y):return 329+(x+cx)/f,224+(y-cy)/f
     parts=receipt["spec"]["parts"]
     part=next((p for p in parts if p["name"]==group),parts[0] if len(parts)==1 else None)
+    if node and projector is not None:
+        part=projector.definition(projector.parts[node]) or part
     machine=receipt.get("machine") or {}
     stations=machine.get("stations",[]) if not group else []
     if not stations or not all(k in stations[0] for k in ("index","start_mm","end_mm","diameter_mm")):
@@ -210,6 +226,9 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
     # Centerlines are geometric axes, not merely the world origin inside a bounding box.
     axis=round_view or round_part or bool(stations) or bool(machine.get("radial_profile") and not group)
     ax,ay=(cx,cy) if op=="cylinder_row" else tuple((part or {}).get("position",[0,0,0])[:2]) if round_part else (0,0)
+    if views["method"]=="analytic-hex-fastener":
+        axis=True
+        ax,ay=cx,cy
     s.view(front,front_xy,(None,ay) if axis else None)
     s.view(top,top_xy,(None,ax) if axis else None)
     s.view(end,end_xy,(-ax,ay) if axis else None)
@@ -317,6 +336,16 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
             "note_anchors":s.note_anchors, "drafting":flags}
 
 
+def _drawing_groups(projector, receipt):
+    groups=projector.groups
+    if not hasattr(projector,"drawing_groups"):
+        labels={p["id"]:p.get("label") for p in (receipt.get("machine") or {}).get("components",[]) if "id" in p}
+        projector.drawing_groups=[dict(group=k,label=labels.get(k) or label(k,receipt),qty=len(v),
+                                       **{key:v[0][key] for key in ("module","part_no") if v[0].get(key)})
+                                  for k,v in groups.items()]
+    return projector.drawing_groups
+
+
 def drawing(receipt, folder, *, group=None, section=False, options=None, node=None, projector=None):
     """Draw the assembly, one BOM group representative, or the exact selected instance.
 
@@ -329,35 +358,39 @@ def drawing(receipt, folder, *, group=None, section=False, options=None, node=No
         raise ValueError("请选择有效视图和部件")
     if projector is not None and any(projector.files.get(k)!=receipt["files"].get(k) for k in ("bom","glb")):
         raise ValueError("投影器与装配文件不一致")
-    raw=Path(receipt["files"]["bom"]).read_bytes()
-    groups=defaultdict(list)
-    bom_index=None
-    for i,item in enumerate(json.loads(raw)["parts"],1):
-        groups[item["group"]].append(item)
-        if node is not None and item["name"]==node:
-            if group is not None and group!=item["group"]:
-                raise ValueError("实体与零件组不匹配")
-            group=item["group"]
-            bom_index=i
-    if node is not None and bom_index is None:
-        raise ValueError("未在当前装配中找到该实体")
+    if projector is None:
+        projector=DrawingProjector(receipt)
+    groups=projector.groups
+    bom_index=projector.bom_index.get(node)
+    if node is not None:
+        if bom_index is None:
+            raise ValueError("未在当前装配中找到该实体")
+        entry=projector.parts[node]
+        if group is not None and group!=entry["group"]:
+            raise ValueError("实体与零件组不匹配")
+        group=entry["group"]
     if group is not None and group not in groups:
         raise ValueError("未在当前装配中找到该零件")
     defaults=_options({},receipt,group)
     fields=_options(options if options is not None else {},receipt,group)
-    fingerprint=sha256(raw).hexdigest().upper()[:8]
+    fingerprint=projector.fingerprint
     number=f"P{bom_index:04d}" if node is not None else f"{list(groups).index(group)+1 if group else 0:03d}"
     code=f"{fingerprint}-{number}"+("-S" if section else "")
     revision=REV+"-tol2" if fields["deviations"] else REV
+    if node and entry.get("part_no"):
+        revision+="-ct1"
+    if not node and (receipt.get("machine") or {}).get("family")=="civil_turbofan":
+        revision+="-assembly2"
     key=sha256(json.dumps([revision,code,fields,scale_description(receipt)],sort_keys=True).encode()).hexdigest()[:20]
     output=Path(folder)/"drawings"/key
     index=output/"sheet.json"
     with _lock:
         if index.is_file() and (output/"sheet.dxf").is_file() and (output/"sheet.svg").is_file():
-            return json.loads(index.read_bytes()),output
+            cached=json.loads(index.read_bytes())
+            if "parts" not in cached:
+                cached["parts"]=_drawing_groups(projector, receipt)
+            return cached,output
         selected=node if node is not None else (groups[group][0]["name"] if group else None)
-        if projector is None:
-            projector=DrawingProjector(receipt)
         views=projector.project(selected,section=section)
         if section and not views.get("section"):
             raise ValueError("该零件在所选平面上无有效断面，请查看三视图")
@@ -365,7 +398,9 @@ def drawing(receipt, folder, *, group=None, section=False, options=None, node=No
         meta.update(code=code,options=fields,defaults=defaults,section=section,group=group,
                     node=selected,instance=node is not None,bom_index=bom_index,
                     method=views["method"],basis=scale_description(receipt),
-                    parts=[dict(group=k,label=label(k,receipt),qty=len(v)) for k,v in groups.items()])
+                    parts=_drawing_groups(projector, receipt))
         (output/"drafting.json").write_text(json.dumps(meta["drafting"],ensure_ascii=False,indent=2),encoding="utf8")
-        index.write_text(json.dumps(meta,ensure_ascii=False,allow_nan=False),encoding="utf8")
+        # Large assemblies share one directory. Store only data specific to this revision.
+        saved={k:v for k,v in meta.items() if k!="parts"} if len(groups)>128 else meta
+        index.write_text(json.dumps(saved,ensure_ascii=False,allow_nan=False),encoding="utf8")
         return meta,output

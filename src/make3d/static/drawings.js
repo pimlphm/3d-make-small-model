@@ -1,10 +1,18 @@
 import { inspectionPanel, post } from './inspection.js';
+import { drawingCatalog } from './drawing-catalog.js';
 const $ = id => document.getElementById(id);
+const number = new Intl.NumberFormat('zh-CN');
 let generation = 0;
+let catalogRequest;
 
 export function closeDrawing() {
   ++generation;
+  catalogRequest?.abort();
+  catalogRequest = undefined;
   $('drawing-panel').hidden = $('drawing-nav').hidden = true;
+  if ($('drawing-catalog-nav')) $('drawing-catalog-nav').hidden = true;
+  $('drawing-panel').onpartdrawing = null;
+  $('drawing-panel').oninspectionchange = null;
   $('drawing-panel').replaceChildren();
 }
 
@@ -13,13 +21,24 @@ export function showDrawing(result, job, rescale) {
   if (!result.files?.glb || !result.files.bom || !result.files.step || !result.spec) return;
   const panel = $('drawing-panel');
   panel.hidden = $('drawing-nav').hidden = false;
+  if ($('drawing-catalog-nav')) $('drawing-catalog-nav').hidden = false;
   panel.innerHTML = '<div class="drawing-bar"><h3>工程图</h3>' +
-    '<select aria-label="图纸范围" id="drawing-part"><option value="">总图</option></select>' +
+    '<button id="drawing-assembly" type="button">总装图</button>' +
+    '<select aria-label="图纸范围" id="drawing-part" hidden><option value="">总装图</option></select>' +
     '<select id="drawing-view" aria-label="工程图视图"><option value="">三视图</option><option value="section">轴向断面</option></select>' +
-    '<button id="drawing-qc" disabled>气泡质检</button><button id="drawing-pack">全部单件图</button>' +
-    '<a id="drawing-archive" hidden download="single-parts.zip">下载整包</a>' +
+    '<button id="drawing-qc" disabled>气泡质检</button><button id="drawing-pack" disabled>全机图册</button>' +
+    '<a id="drawing-archive" hidden download="single-parts.zip">下载图册</a>' +
     '<button id="drawing-print" hidden>打印 A3</button><a id="drawing-dxf" hidden>下载 DXF</a></div>' +
-    '<div id="drawing-export" role="status"></div><section id="inspection" hidden></section>' +
+    '<div id="drawing-export" role="status"></div>' +
+    '<section id="drawing-catalog" aria-labelledby="drawing-catalog-heading">' +
+    '<header><div><h4 id="drawing-catalog-heading">整机部件目录</h4><p id="drawing-catalog-summary" role="status">正在读取部件清单…</p></div><p id="drawing-selection" hidden></p></header>' +
+    '<div id="drawing-filters" hidden><label>搜索零件<input id="drawing-search" type="search" placeholder="名称、设计号或实例序号" autocomplete="off"></label>' +
+    '<label>总成<select id="drawing-module"></select></label><label>零件族<select id="drawing-family"></select></label>' +
+    '<button type="button" id="drawing-filter-reset">清除筛选</button></div>' +
+    '<p id="drawing-catalog-result" role="status"></p><ul id="drawing-catalog-rows" aria-label="部件实例"></ul>' +
+    '<div id="drawing-pages" hidden><button type="button" id="drawing-page-prev">上一页</button>' +
+    '<span id="drawing-page-range" aria-live="polite"></span><button type="button" id="drawing-page-next">下一页</button></div></section>' +
+    '<section id="inspection" hidden></section>' +
     '<div id="drawing-message" role="status"></div>' +
     '<div id="drawing-document" hidden>' +
     '<a id="drawing-open" target="_blank" rel="noopener" title="在新窗口放大图纸"><img id="drawing-preview" alt="三维模型二维工程图"></a>' +
@@ -44,7 +63,12 @@ export function showDrawing(result, job, rescale) {
   }
   const quality = inspectionPanel($('inspection'), doc, $('drawing-qc'));
   const pack = $('drawing-pack'), archive = $('drawing-archive'), progress = $('drawing-export');
-  let loaded = false, defaults = null, active = null, count = 0;
+  const assembly = $('drawing-assembly'), selection = $('drawing-selection');
+  const catalogHost = $('drawing-catalog');
+  const catalog = drawingCatalog(catalogHost, name => chooseSheet(name));
+  let defaults = null, active = null, count = 0, currentSheet;
+  let instances = new Map(), firstNode, waitingForCatalog, drawingPending = false;
+  const firstSheet = result.drawing?.drafting ? result.drawing : null;
   pack.onclick = async () => {
     if (quality.dirty()) {progress.textContent = '请先保存当前检验记录';return;}
     pack.disabled = archive.hidden = true;
@@ -53,16 +77,17 @@ export function showDrawing(result, job, rescale) {
       let start = true;
       while (pack.isConnected) {
         const data = await post('/api/drawing-pack',{job,start});
+        if (!pack.isConnected) return;
         if (data.status === 'failed') throw Error(data.error);
         if (data.status === 'complete') {
           archive.href = data.href+'?t='+Date.now();
           archive.hidden = false;
-          progress.textContent = data.total+' 张单件三视图 · '+data.features+' 项检验 · 含已保存的三视图记录';
+          progress.textContent = number.format(data.total)+' 张单件三视图 · '+number.format(data.features)+' 项检验 · 含已保存的三视图记录';
           archive.click();
           break;
         }
         start = false;
-        progress.textContent = '正在打包单件三视图与检验表　'+data.done+' / '+(data.total || count);
+        progress.textContent = '正在打包单件三视图与检验表　'+number.format(data.done)+' / '+number.format(data.total || count);
         await new Promise(resolve=>setTimeout(resolve,1200));
       }
     } catch (e) {progress.textContent = e.message;}
@@ -71,11 +96,87 @@ export function showDrawing(result, job, rescale) {
   const modified = () => {archive.hidden = true; progress.textContent = '';};
   panel.oninspectionchange = modified;
   panel.onpartdrawing = name => {
-    if (![...part.options].some(o=>o.value===name)) return;
-    part.value=name;view.value='';part.onchange();
+    if (!instances.size) { waitingForCatalog = name; return; }
+    chooseSheet(name);
     panel.scrollIntoView({block:'start',behavior:'smooth'});
   };
-  let currentSheet;
+
+  function option(item) {
+    const caption = item.serial+'  '+item.title+' · '+item.name;
+    const choice = new Option(caption, item.name);
+    choice.title = item.name;
+    return choice;
+  }
+
+  function updateSelection(name) {
+    const item = instances.get(name);
+    if (part.hidden) part.replaceChildren(new Option('总装图',''), ...(item ? [option(item)] : []));
+    part.value = name;
+    catalog.setSelection(name);
+    selection.hidden = !item;
+    if (item) selection.textContent = item.serial+' · '+item.title;
+    assembly.textContent = name ? '返回总装' : '总装图';
+  }
+
+  async function loadCatalog() {
+    catalogRequest?.abort();
+    const request = new AbortController();
+    catalogRequest = request;
+    const summary = catalogHost.querySelector('#drawing-catalog-summary');
+    summary.textContent = '正在读取部件清单…';
+    try {
+      const response = await fetch(result.files.bom, {signal:request.signal});
+      if (!response.ok) throw Error('部件清单读取失败（'+response.status+'）');
+      const bom = await response.json();
+      if (request.signal.aborted || !catalogHost.isConnected) return;
+      if (!Array.isArray(bom.parts) || !bom.parts.length) throw Error('部件清单为空');
+      const metadata = [...(result.machine?.components || []), ...(firstSheet?.parts || [])];
+      instances = catalog.load(bom.parts, metadata, firstSheet?.code);
+      firstNode = bom.parts[0].name;
+      count = instances.size;
+      pack.disabled = false;
+      pack.textContent = '全机图册（'+number.format(count)+'）';
+      // Retain the familiar selector for small models. Large models use the paged directory.
+      if (count <= 120) {
+        part.hidden = false;
+        part.replaceChildren(new Option('总装图',''), ...bom.parts.map(item=>option(instances.get(item.name))));
+      }
+      updateSelection(active?.node || '');
+      if (active && !drawingPending) $('drawing-qc').disabled = false;
+      if (waitingForCatalog) {
+        const name = waitingForCatalog;
+        waitingForCatalog = undefined;
+        if (instances.has(name)) {panel.onpartdrawing(name); return;}
+      }
+      if (!firstSheet && !active && !drawingPending) {
+        if (count <= 300) refresh();
+        else msg.textContent = '请选择部件实例，或打开总装图。';
+      }
+    } catch (error) {
+      if (request.signal.aborted || !catalogHost.isConnected) return;
+      summary.textContent = error.message+' ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = '重新读取';
+      retry.onclick = loadCatalog;
+      summary.append(retry);
+      if (!firstSheet && !active && !drawingPending) refresh();
+    }
+  }
+
+  async function chooseSheet(name, selectedView='') {
+    if (name && !instances.has(name)) return false;
+    if (!quality.canLeave()) {
+      updateSelection(active?.node || '');
+      view.value = active?.section ? 'section' : '';
+      return false;
+    }
+    updateSelection(name);
+    view.value = selectedView;
+    doc.hidden = true;
+    return refresh();
+  }
+
   const fill = opt => {
     for (const key of ['organization','revision','designer','date']) form.elements[key].value=opt[key]||'';
     const limits = $('drawing-limits').querySelector('div');
@@ -101,11 +202,12 @@ export function showDrawing(result, job, rescale) {
   };
   async function refresh(initial, options) {
     const current = ++generation;
+    drawingPending = true;
     quality.close();
     const node = part.value || null, section = Boolean(view.value);
     $('drawing-qc').disabled = true;
     link.hidden = $('drawing-print').hidden = true;
-    if (!loaded) doc.hidden = true;
+    if (!currentSheet) doc.hidden = true;
     else $('drawing-open').hidden = true;
     msg.textContent = '正在生成工程图…';
     try {
@@ -117,20 +219,6 @@ export function showDrawing(result, job, rescale) {
         if (!response.ok) throw Error(data.error);
       }
       if (current !== generation) return;
-      if (!loaded) {
-        const bom = await (await fetch(result.files.bom)).json();
-        if (current !== generation) return;
-        const labels = new Map(data.parts.map(x=>[x.group,x.label]));
-        count = bom.parts.length;
-        pack.textContent = '全部单件图 ('+count+')';
-        bom.parts.forEach((item,i) => {
-          const prefix = 'P'+String(i+1).padStart(4,'0');
-          const option = new Option(prefix+'  '+(labels.get(item.group)||item.group)+' · '+item.name,item.name);
-          option.title = item.name;
-          part.append(option);
-        });
-        loaded = true;
-      }
       active = {job,node,section,options:data.options};
       defaults = data.defaults;
       currentSheet = data;
@@ -149,6 +237,7 @@ export function showDrawing(result, job, rescale) {
       link.hidden = doc.hidden = $('drawing-open').hidden = false;
       msg.textContent = (node ? data.code+'　·　'+node+'　·　' : '')+data.basis+'　·　A3 横向　'+flags.scale+'　·　模型 1:1 mm　·　'+data.dimensions_mm.length+' 项尺寸';
       if (location.hash==='#drawing-panel') panel.scrollIntoView({block:'start'});
+      return true;
     } catch(error) {
       if (current !== generation) return;
       msg.textContent = error.message+' ';
@@ -156,20 +245,19 @@ export function showDrawing(result, job, rescale) {
       retry.type = 'button'; retry.textContent = '重试';
       retry.onclick = () => refresh();
       msg.append(retry);
+    } finally {
+      if (current === generation) drawingPending = false;
     }
   }
-  part.onchange = view.onchange = () => {
-    if (!quality.canLeave()) {
-      part.value = active.node || ''; view.value = active.section ? 'section' : '';return;
-    }
-    doc.hidden = true;return refresh();
+  part.onchange = view.onchange = () => chooseSheet(part.value, view.value);
+  assembly.onclick = async () => {
+    if ((part.value || view.value || !currentSheet) && !await chooseSheet('')) return;
+    $('restore-assembly')?.click();
   };
   $('drawing-qc').onclick = async () => {
     if (!quality.canLeave()) return;
     if (!part.value) {
-      part.selectedIndex=1; view.value='';
-      await refresh();
-      if ($('drawing-qc').disabled) return;
+      if (!firstNode || !await chooseSheet(firstNode)) return;
     }
     quality.toggle(active);
   };
@@ -200,5 +288,6 @@ export function showDrawing(result, job, rescale) {
     }
     refresh(null,fields);
   };
-  refresh(result.drawing?.drafting ? result.drawing : null);
+  if (firstSheet) refresh(firstSheet);
+  loadCatalog();
 }

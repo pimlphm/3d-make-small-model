@@ -179,3 +179,4 @@ button:disabled { opacity: .55; cursor: wait; }
 .family-chooser {display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-bottom:12px}
 .family-chooser select {flex:1 1 128px; min-width:0; max-width:100%; padding:7px; font-size:13px}
 .family-chooser button {padding:7px 10px; font-size:13px; color:var(--accent); background:#f2f7f5; border-color:#cadbd6}
+.family-chooser .machine-template-quick {width:100%;color:#fff;background:var(--accent);border-color:var(--accent);font-weight:600}

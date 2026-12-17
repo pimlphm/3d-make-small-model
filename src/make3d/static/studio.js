@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const civilTurbofan = 'civil_turbofan';
 let selectedFile, previewUrl, activeJob, startTime, timer, polling;
 let isBusy = false;
 let sketchSubmission = false;
@@ -41,6 +42,7 @@ function busy(value) {
   $('history').disabled = value;
   $('machine-family').disabled = value;
   $('create-machine').disabled = value;
+  $('create-civil-turbofan').disabled = value;
   $('apply-machine').disabled = value;
   updateFamilyActions();
   if (value) {
@@ -500,15 +502,17 @@ async function loadFamilies() {
   for (const [id,name] of Object.entries(data.families)) {
     $('machine-family').add(new Option(name,id));
   }
+  $('create-civil-turbofan').hidden = !Object.hasOwn(data.families, civilTurbofan);
   $('family-chooser').hidden=false;
 }
 $('machine-family').addEventListener('change',updateFamilyActions);
-$('create-machine').addEventListener('click',()=>{
-  const family=$('machine-family').value;
+function createMachine(family) {
   if (!family || isBusy) return;
   resetWorkspace();
   submit('/api/machines',{family});
-});
+}
+$('create-machine').addEventListener('click',()=>createMachine($('machine-family').value));
+$('create-civil-turbofan').addEventListener('click',()=>createMachine(civilTurbofan));
 $('apply-machine').addEventListener('click',()=>submitSketch());
 async function submitSketch() {
   if (!selectedFile || isBusy) return;
@@ -602,7 +606,7 @@ async function initViewer() {
   grid.visible = false;
   grid.material.transparent = true; grid.material.opacity = .3;
   let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1, axialViewSign=1;
-  let responseOverlay, lastResponseFrame, rotor, isolated = false, jointFocus = false;
+  let responseOverlay, lastResponseFrame, rotor, isolated = false, jointFocus = false, largeAssembly = false;
   $('motion-play').addEventListener('playback', e=>{rotor?.playback(e.detail); invalidate();});
   $('motion-play').onclick=()=> document.querySelector('.tv-play')?.click();
   let needsFrame = true;
@@ -610,26 +614,49 @@ async function initViewer() {
   controls.addEventListener('change', invalidate);
   renderer.domElement.addEventListener('webglcontextrestored', invalidate);
   const clips = [new THREE.Plane(new THREE.Vector3(0,-1,0),0), new THREE.Plane(new THREE.Vector3(0,0,-1),0)];
+  const noClip = [], sideClip = [clips[1]];
   const applyCutaway = () => {
     invalidate();
+    const section = $('cutaway').checked, side = view === 'side';
     for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
-      mat.clippingPlanes = $('cutaway').checked && (entry.shell || isolated) ? (view === 'side' ? [clips[1]] : clips) : [];
-      mat.clipIntersection = view !== 'side'; mat.clipShadows = true; mat.needsUpdate = true;
+      const planes = section && (entry.shell || isolated) ? (side ? sideClip : clips) : noClip;
+      if ((mat.clippingPlanes?.length || 0) !== planes.length || (planes.length && mat.clipIntersection === side)) {
+        mat.needsUpdate = true;
+      }
+      mat.clippingPlanes = planes;
+      mat.clipIntersection = !side;
+      mat.clipShadows = true;
     }
+  };
+  const fitBox = bounds => {
+    fitPoints = [];
+    for (const x of [bounds.min.x,bounds.max.x]) for (const y of [bounds.min.y,bounds.max.y])
+      for (const z of [bounds.min.z,bounds.max.z]) fitPoints.push(new THREE.Vector3(x,y,z));
   };
   const fit = () => {
     invalidate();
     if (!root) return;
     root.updateMatrixWorld(true); fitPoints = [];
-    for (const {mesh} of meshEntries) {
-      if (!mesh.visible) continue;
-      const vertices = mesh.geometry.getAttribute('position');
-      const stride = Math.max(1,Math.floor(vertices.count/700));
-      for (let i = 0; i < vertices.count; i += stride) {
-        fitPoints.push(new THREE.Vector3().fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld));
+    let bounds;
+    if (largeAssembly) {
+      bounds = new THREE.Box3();
+      if (isolated) {
+        for (const {mesh} of meshEntries) if (mesh.visible) bounds.expandByObject(mesh);
+      } else {
+        bounds.setFromObject(root);
       }
+      fitBox(bounds);
+    } else {
+      for (const {mesh} of meshEntries) {
+        if (!mesh.visible) continue;
+        const vertices = mesh.geometry.getAttribute('position');
+        const stride = Math.max(1,Math.floor(vertices.count/700));
+        for (let i = 0; i < vertices.count; i += stride) {
+          fitPoints.push(new THREE.Vector3().fromBufferAttribute(vertices,i).applyMatrix4(mesh.matrixWorld));
+        }
+      }
+      bounds = isolated ? new THREE.Box3().setFromPoints(fitPoints) : new THREE.Box3().setFromObject(root);
     }
-    let bounds = isolated ? new THREE.Box3().setFromPoints(fitPoints) : new THREE.Box3().setFromObject(root);
     if (isolated && jointFocus) {
       // Fit around the common envelope of the two seats. For a long tie rod
       // this shows the nut and its end of the rod, instead of the entire shaft.
@@ -638,9 +665,7 @@ async function initViewer() {
       const extent = land.getSize(new THREE.Vector3()).length();
       if (extent > 0 && extent < bounds.getSize(new THREE.Vector3()).length() * .55) {
         bounds = land.expandByScalar(extent*.31);
-        fitPoints = [];
-        for (const x of [bounds.min.x,bounds.max.x]) for (const y of [bounds.min.y,bounds.max.y])
-          for (const z of [bounds.min.z,bounds.max.z]) fitPoints.push(new THREE.Vector3(x,y,z));
+        fitBox(bounds);
       }
     }
     const target = bounds.getCenter(new THREE.Vector3());
@@ -800,6 +825,7 @@ async function initViewer() {
     rotor?.dispose();
     if (root) disposeModel(root);
     root = undefined; rotor=undefined; isolated=false; $('restore-assembly').hidden = true;
+    largeAssembly=false;
     meshEntries = []; fitPoints = [];
     grid.visible = false; controls.enabled = false;
     $('explode').value = 0; $('cutaway').checked = false;
@@ -811,6 +837,9 @@ async function initViewer() {
     if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
     isolated=false; $('restore-assembly').hidden = true;
     root = gltf.scene;
+    let meshCount = 0;
+    root.traverse(obj => { if (obj.isMesh) meshCount++; });
+    largeAssembly = meshCount >= 500;
     // CAD coordinates have a longitudinal Z axis; show this axis horizontally in the workspace.
     axialViewSign=['radial_impeller','flange_disk','spur_gear'].includes(spec?.name) ? -1 : 1;
     inletDirection=reference.intake_side==='right'?1:-1;
@@ -835,7 +864,9 @@ async function initViewer() {
       const hierarchyName = names.join(' ');
       const shell = /casing|housing|volute|stator_frame|cowl|nacelle|duct|liner|inlet_lip|combustor_outer|combustor_inner|combustor_dome|nozzle_outer|bypass_nozzle|cover|_scroll|crossflow_guide|cylinder_\d\d|joint_\d\d|_chest|exhaust_hood|bellmouth|compressor_neck|exhaust_neck/i.test(hierarchyName);
       // Weld triangulation duplicates before averaging render normals; CAD files retain their exact faces.
-      if (/shaft|disk|disc|_hub|_inner_race|_outer_race|rollers|flange|bolt|nut|bush|coupling_pin|washer|stud|collar|sleeve|clamp|_key|pedestal|_spoke/i.test(hierarchyName)) {
+      if (largeAssembly) {
+        if (!obj.geometry.hasAttribute('normal')) obj.geometry.computeVertexNormals();
+      } else if (/shaft|disk|disc|_hub|_inner_race|_outer_race|rollers|flange|bolt|nut|bush|coupling_pin|washer|stud|collar|sleeve|clamp|_key|pedestal|_spoke/i.test(hierarchyName)) {
         const oldGeometry = obj.geometry;
         obj.geometry=toCreasedNormals(oldGeometry,Math.PI/5);
         if (obj.geometry!==oldGeometry) oldGeometry.dispose();

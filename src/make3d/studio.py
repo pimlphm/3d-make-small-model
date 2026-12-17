@@ -244,7 +244,9 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             result = public_result(receipt)
             if failure:
                 result["dynamics"] = failure
-            if result.get("spec") and {"bom","glb","step"} <= result["files"].keys():
+            # A large assembly stays interactive while its detailed views are projected on demand.
+            large=(result.get("machine") or {}).get("physical_count",0)>600
+            if not large and result.get("spec") and {"bom","glb","step"} <= result["files"].keys():
                 update(identifier, message="生成二维工程图")
                 try:
                     sheet = render_drawing(identifier, result, {})
@@ -386,7 +388,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 self.respond(*(result or (404, {"error": "Unknown matrix-response route"})))
             elif path == "/api/machines":
                 from .rotating_machines import MACHINE_FAMILIES
-                self.respond(200, {"families": MACHINE_FAMILIES})
+                from .civil_turbofan import FAMILY, TITLE
+                self.respond(200, {"families": {**MACHINE_FAMILIES, FAMILY: TITLE}})
             elif path == "/api/jobs":
                 with lock:
                     self.respond(200, {"jobs": [{key: value for key, value in job.items() if key != "result"}
@@ -498,7 +501,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     from .machine_sketch import build_machine_template
                     from .rotating_machines import MACHINE_FAMILIES
                     family = body.get("family")
-                    if not isinstance(family,str) or family not in MACHINE_FAMILIES or set(body)!={"family"}:
+                    from .civil_turbofan import FAMILY
+                    if not isinstance(family,str) or (family not in MACHINE_FAMILIES and family != FAMILY) or set(body)!={"family"}:
                         raise ValueError("请选择机型库中的一种设备。")
                     function = lambda progress: build_machine_template(family, job_dir, progress=progress)
                 elif path == "/api/jobs":

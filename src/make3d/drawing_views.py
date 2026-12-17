@@ -7,7 +7,9 @@ coaxial cylindrical stacks use exact analytic edges. General assemblies use
 the named CAD tessellation, with a depth buffer only for visibility tests:
 returned coordinates are interpolated on the projected 3D edges, not pixels.
 """
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
+from collections.abc import Mapping
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -34,6 +36,22 @@ def _frame(bounds, name):
             "circles": [], "hidden_circles": [], "hatch": []}
 
 
+class _PackedMeshes(Mapping):
+    """Keep shared GLB accessors as views. Expand only a requested instance."""
+    def __init__(self,packed):
+        self._packed=packed
+
+    def __len__(self):
+        return len(self._packed)
+
+    def __iter__(self):
+        return iter(self._packed)
+
+    def __getitem__(self,name):
+        points,faces=self._packed[name]
+        return np.multiply(points,1000.,dtype=float),faces
+
+
 def _load_geometry(path):
     """Read local, uncompressed and identity-transform GLB exports once."""
     raw = Path(path).read_bytes()
@@ -41,6 +59,9 @@ def _load_geometry(path):
         raise ValueError("三维网格不是有效的 GLB 文件。")
     offset = 20+int.from_bytes(raw[12:16], "little")
     doc = json.loads(raw[20:offset])
+    names=[node.get("name") for node in doc.get("nodes",[]) if "mesh" in node and node.get("name")]
+    if len(names)!=len(set(names)):
+        raise ValueError("重复的三维网格名称。")
     data = memoryview(raw)[offset+8:]
     def array(i, dimension):
         acc = doc["accessors"][i]
@@ -51,6 +72,7 @@ def _load_geometry(path):
         return np.frombuffer(data, dtype=dtype, count=acc["count"]*dimension,
                              offset=acc.get("byteOffset",0)+info.get("byteOffset",0))
     parts = {}
+    indices={}
     try:
         for node in doc["nodes"]:
             if any(key in node for key in ("matrix","translation","rotation","scale")):
@@ -61,13 +83,21 @@ def _load_geometry(path):
             if prim.get("mode",4)!=4:
                 raise ValueError
             p = array(prim["attributes"]["POSITION"],3).reshape(-1,3)
-            f = array(prim["indices"],1).reshape(-1,3)
-            parts[node["name"]] = p.astype(float)*1000, f.astype(np.int32)
+            key=prim["indices"]
+            if key not in indices:
+                raw_faces=array(key,1)
+                if raw_faces.dtype.itemsize==4:
+                    # Reuse the read-only, little-endian GLB buffer. Invalid
+                    # out-of-range indices are rejected in _piece.
+                    raw_faces=raw_faces.view("<i4")
+                indices[key]=raw_faces.astype(np.int32,copy=False).reshape(-1,3)
+            parts[node["name"]] = p,indices[key]
+        return _PackedMeshes(parts)
     except (KeyError,ValueError,TypeError):
         # Legacy GLBs may place a solid with an explicit node transform.
         import trimesh
         scene = trimesh.load(path,force="scene",process=False)
-        parts.clear()
+        parts={}
         for name in scene.graph.nodes_geometry:
             transform, key = scene.graph[name]
             mesh = scene.geometry[key]
@@ -400,11 +430,8 @@ def _round_views(solids,bounds,section):
     return dict(**views,section=cut,bounds_mm=bounds.tolist(),method="analytic-coaxial-solids")
 
 
-def _edge_arrays(points, faces):
-    """Undirected edge-face adjacency and dihedral normals for a closed mesh."""
-    a,b,c=points[faces.T]
-    n=np.cross(b-a,c-a)
-    n/=np.maximum(1.e-25,np.sqrt(np.sum(n*n,axis=1)))[:,None]
+def _adjacency(points, faces):
+    """Only connectivity can safely be shared by differently oriented blades."""
     left=faces.ravel()
     right=faces[:,[1,2,0]].ravel()
     keys=np.minimum(left,right).astype(np.int64)*len(points)+np.maximum(left,right)
@@ -412,9 +439,18 @@ def _edge_arrays(points, faces):
     ordered=keys[order]
     if len(order)%2 or np.any(ordered[::2]!=ordered[1::2]):
         raise ValueError("零件三角面未闭合，无法进行可靠的可见性判断。")
-    pairs=order.reshape(-1,2)//3
+    pairs=(order.reshape(-1,2)//3).astype(np.int32)
     unique=ordered[::2]
     edges=np.column_stack((unique//len(points),unique%len(points))).astype(np.int32)
+    return edges,pairs
+
+
+def _edge_arrays(points, faces, adjacency=None):
+    """Undirected edge-face adjacency and dihedral normals for a closed mesh."""
+    a,b,c=points[faces.T]
+    n=np.cross(b-a,c-a)
+    n/=np.maximum(1.e-25,np.sqrt(np.sum(n*n,axis=1)))[:,None]
+    edges,pairs=adjacency if adjacency is not None else _adjacency(points,faces)
     sharp=np.einsum('ij,ij->i',n[pairs[:,0]],n[pairs[:,1]]) < math.cos(math.radians(29))
     return n,edges,pairs,sharp
 
@@ -461,7 +497,7 @@ def _pixels(buffer,row,x0,z0,x1,z1):
         i,col=_repeats(a[section],b[section])
         index=y[section][i]*buffer.shape[1]+col
         depth=z[section][i]+(col-x[section][i])*dz[section][i]
-        np.maximum.at(buffer.ravel(),index,depth)
+        np.maximum.at(buffer.ravel(),index.astype(np.intp,copy=False),depth.astype(buffer.dtype,copy=False))
 
 
 def _batches(cost,limit):
@@ -613,27 +649,39 @@ def _deduplicate(view,scale):
     length=np.max(np.abs(delta),axis=1)
     count_samples=np.ceil(length*scale*2).astype(np.int32)
     width,height=(np.ptp(coords,axis=0)*scale).astype(int)+6
-    owner=np.full((height,width),len(all_paths),dtype=np.int32)
+    # Samples are emitted in priority order. In a small projection only
+    # a few thousand pixels are touched, so avoid scanning a million-pixel
+    # canvas to count their owners. Preserve the bounded batches for assemblies.
+    sparse=count_samples.sum()<=50000
+    if not sparse:
+        owner=np.full((height,width),len(all_paths),dtype=np.int32)
     origin=coords.min(axis=0)
     for batch in _batches(count_samples,500000):
         size=count_samples[batch]
         i,j=_repeats(np.zeros_like(size),size)
         xy=(start[batch][i]-origin+delta[batch][i]*((j+.5)/size[i])[:,None])*scale+2.
         x,y=xy.astype(np.int32).T
-        np.minimum.at(owner,(y,x),path_id[batch][i])
-    occupied=np.bincount(owner.ravel(),minlength=len(all_paths)+1)[:-1]
+        if sparse:
+            _,first=np.unique(y*width+x,return_index=True)
+            occupied=np.bincount(path_id[i[first]],minlength=len(all_paths))
+        else:
+            np.minimum.at(owner,(y,x),path_id[batch][i])
+    if not sparse:
+        occupied=np.bincount(owner.ravel(),minlength=len(all_paths)+1)[:-1]
     expected=np.bincount(path_id,weights=length*scale,minlength=len(all_paths))
     selected=occupied>np.minimum(3.,expected*.12)
     for key,ids in (("visible",selected[:count]),("hidden",selected[count:])):
         view[key]=[path for path,keep in zip(view[key],ids) if keep]
 
 
-def _project(pieces,bounds,name):
+def _project(pieces,bounds,name,extents=None):
     axes,signs=_orientation(name)
     # OCC parametric surface bounds can differ from tessellated blade tips.
     # Size the visibility workspace to the actual vertices, not the BOM.
-    lo=np.minimum.reduce([piece[0].min(axis=0) for piece in pieces])
-    hi=np.maximum.reduce([piece[0].max(axis=0) for piece in pieces])
+    if extents is None:
+        extents=np.array([[piece[0].min(axis=0),piece[0].max(axis=0)] for piece in pieces])
+    lo=extents[:,0].min(axis=0)
+    hi=extents[:,1].max(axis=0)
     orth=np.sort(np.stack([lo,hi])[:,axes]*signs,axis=0)
     view=_frame(bounds,name)
     span=float((orth[1]-orth[0])[:2].max())
@@ -643,27 +691,47 @@ def _project(pieces,bounds,name):
     low=orth[0]
     width,height=np.ceil((orth[1]-low)[:2]*scale).astype(int)+7
     buffer=np.full((height,width),-np.inf,dtype=np.float32)
-    segments=[]
-    buried=[]
-    observable=[]
+    runs={}
     projected=[]
     count=0
-    for i,piece in enumerate(pieces):
-        lines,front,show=_feature_segments(piece,name)
-        segments.append(lines)
-        observable.append(show)
-        extent=np.ptp(piece[0],axis=0)
+    large=len(pieces)>80
+    order=range(len(pieces))
+    if large:
+        # Process the largest projected solids first, e.g. casings and covers.
+        boxes=(np.sort(extents[:,:,axes]*signs,axis=1)-low)*scale+3
+        areas=np.prod(boxes[:,1,:2]-boxes[:,0,:2],axis=1)
+        order=np.argsort(-areas,kind="stable")
+    for rank,i in enumerate(order):
+        extent=extents[i,1]-extents[i,0]
         shaft=name!="end" and extent[2]>3*max(extent[0],extent[1]) and extent[2]>.2*span
-        buried.append(np.full(len(lines),len(pieces)<50 or shaft,dtype=bool))
+        hidden=len(pieces)<50 or shaft
+        if large and not hidden and rank:
+            # The depth test takes the minimum of four neighbours. Require
+            # full coverage including a guard pixel and the same depth bias.
+            # Any hole or silhouette pixel prevents this early exit.
+            a,b=boxes[i]
+            left,bottom=np.floor(a[:2]).astype(int)-1
+            right,top=np.ceil(b[:2]).astype(int)+2
+            if np.min(buffer[bottom:top,left:right])>b[2]+.55:
+                continue
+        piece=pieces[i]
+        lines,front,show=_feature_segments(piece,name)
+        if not hidden:
+            lines=lines[show]
+            show=np.ones(len(lines),dtype=bool)
+        runs[i]=(lines,show,np.full(len(lines),hidden,dtype=bool))
         points,faces=piece[:2]
         verts=((points[:,axes]*signs-low)*scale+3).astype(np.float32)
         triangles=verts[faces[front]]
         projected.append(triangles)
         count+=len(triangles)
-        if count>35000 or i+1==len(pieces):
+        if count>35000 or (large and rank in (0,3,15)):
             _raster(buffer,np.vstack(projected))
             projected.clear()
             count=0
+    if projected:
+        _raster(buffer,np.vstack(projected))
+    segments,observable,buried=zip(*(runs[i] for i in sorted(runs)))
     lines=np.vstack(segments)
     visible,hidden=_depth_test(lines,buffer,low,scale,np.concatenate(observable),np.concatenate(buried))
     tol=span*1.e-6
@@ -758,20 +826,80 @@ def _profile_views(views,item):
             v["visible" if visible else "hidden"].append([[z0,level],[z1,level]])
 
 
+def _fastener_views(item,bounds,section):
+    """Project the CAD hexagon at this occurrence's actual orbit angle."""
+    p=item["parameters"]
+    if (item.get("cuts") or not p.get("orbit_radius") or
+            any(v%180 for v in item.get("rotation",[])[:2])):
+        return None
+    x,y,_=bounds.mean(axis=0).tolist()
+    ox,oy,z=item["position"]
+    r=p["radius"]
+    if not math.isclose(math.hypot(x-ox,y-oy),p["orbit_radius"],abs_tol=1e-6):
+        return None
+    angle=math.atan2(y-oy,x-ox)
+    # The first vertex lies on the outward radial line. Mirroring the
+    # regular hexagon in that line leaves its set of vertices unchanged.
+    hexagon=[(1.85*r*math.cos(angle+i*math.pi/3),1.85*r*math.sin(angle+i*math.pi/3))
+             for i in range(6)]
+    bolt=item["operation"]=="bolt_row"
+    height=(1.28 if bolt else 1.55)*r
+    direction=-1 if sum(item.get("rotation",[])[:2])%360 else 1
+    head=z+direction*(height if bolt else -height)
+    tip=z-direction*(p["grip"]+2*r) if bolt else z
+    lo,hi=sorted([head,tip])
+    box=[[x+func(u for u,v in hexagon),y+func(v for u,v in hexagon),end]
+         for func,end in ((min,lo),(max,hi))]
+    if not np.allclose(bounds,box,rtol=0,atol=1.e-6):
+        return None
+    outer=[dict(kind="line",start=a,end=b) for a,b in zip(hexagon,hexagon[1:]+hexagon[:1])]
+    holes=[] if bolt else [[dict(kind="circle",center=(0,0),radius=r)]]
+    views={key:_frame(bounds,key) for key in _VIEWS}
+    _profile_views(views,dict(position=[x,y,min(z,head)],
+                              parameters=dict(height=height,outer=outer,holes=holes)))
+    if bolt:
+        for key,offset in (("front",y),("top",x)):
+            views[key]["visible"].append([[z,offset-r],[tip,offset-r],[tip,offset+r],[z,offset+r]])
+        views["end"]["circles" if direction>0 else "hidden_circles"].append([-x,y,r])
+    cut=None
+    if section:
+        limits=list(_crossings(list(zip(hexagon,hexagon[1:]+hexagon[:1])),0))
+        low,high=y+min(limits),y+max(limits)
+        cut=_frame(bounds,"front")
+        cut["plane_x_mm"]=x
+        if bolt:
+            cut["visible"]=[[[head,low],[z,low],[z,y-r],[tip,y-r],[tip,y+r],[z,y+r],
+                             [z,high],[head,high],[head,low]]]
+        else:
+            cut["visible"]=[_rect(lo,hi,low,y-r),_rect(lo,hi,y+r,high)]
+    return dict(**views,section=cut,bounds_mm=bounds.tolist(),method="analytic-hex-fastener")
+
+
 class DrawingProjector:
     """Cache geometry and topology while emitting an editable drawing set."""
     def __init__(self,receipt):
         self.files=receipt["files"]
         self.radial=bool((receipt.get("machine") or {}).get("radial_profile"))
         self.spec={item["name"]:item for item in (receipt.get("spec") or {}).get("parts",[])}
-        bom=json.loads(Path(self.files["bom"]).read_bytes())
+        raw=Path(self.files["bom"]).read_bytes()
+        self.fingerprint=sha256(raw).hexdigest()[:8].upper()
+        bom=json.loads(raw)
         if bom.get("units")!="mm":
             raise ValueError("工程图需要毫米单位的 CAD 清单。")
         self.parts={item["name"]:item for item in bom["parts"]}
         if not self.parts or len(self.parts)!=len(bom["parts"]):
             raise ValueError("缺少唯一命名的 CAD 实体。")
+        self.groups={}
+        self.bom_index={}
+        for i,(name,row) in enumerate(self.parts.items(),1):
+            self.groups.setdefault(row["group"],[]).append(row)
+            self.bom_index[name]=i
         self.geometry=None
-        self._topology={}
+        self._topology=OrderedDict()
+
+    def definition(self,row):
+        """Expanded occurrences may have separate recipes in a shared BOM group."""
+        return self.spec.get(row["name"]) or self.spec.get(row["group"])
 
     def _piece(self,name):
         if self.geometry is None:
@@ -786,18 +914,42 @@ class DrawingProjector:
             tol=1.+.02*np.max(np.ptp(bounds,axis=0))
             if np.any(p.min(axis=0)<bounds[0]-tol) or np.any(p.max(axis=0)>bounds[1]+tol):
                 raise ValueError("GLB 实体位置与物料清单不一致。")
-            self._topology[name]=(p,f,*_edge_arrays(p,f))
+            adjacent=next(((piece[3],piece[4]) for piece in reversed(self._topology.values())
+                           if f is piece[1] and len(p)==len(piece[0])),None)
+            self._topology[name]=(p,f,*_edge_arrays(p,f,adjacent))
+            # Keep the current item for its isometric view and a small working
+            # set for row neighbours. Assembly projections hold their own list.
+            if len(self._topology)>4:
+                self._topology.popitem(last=False)
+        else:
+            self._topology.move_to_end(name)
         return self._topology[name]
 
     def _cylinders(self,items):
         solids=[]
         for row in items:
-            item=self.spec.get(row["group"])
-            if (not item or item.get("cuts") or item["operation"] not in {"cylinder","tube","cylinder_row"}
+            item=self.definition(row)
+            if (not item or item["operation"] not in {"cylinder","tube","cylinder_row"}
                     or any(item.get("rotation",[])[:2])):
                 return None
             x,y,z=item["position"]
             p=item["parameters"]
+            inner=p.get("inner_radius",0)
+            cuts=item.get("cuts",[])
+            if cuts:
+                # The tool acts before the radial array rotation. Only a
+                # coaxial, fully penetrating drill yields a true annulus.
+                if item["operation"]!="cylinder_row" or len(cuts)!=1:
+                    return None
+                drill=cuts[0]
+                if drill["operation"]!="cylinder" or any(drill.get("rotation",[])[:2]):
+                    return None
+                dx,dy,dz=drill["position"]
+                tool=drill["parameters"]
+                if (dx!=p["orbit_radius"] or dy or dz>0 or dz+tool["height"]<p["height"]
+                        or not 0<tool["radius"]<p["radius"]):
+                    return None
+                inner=tool["radius"]
             if item["operation"]=="cylinder_row":
                 # The named occurrence may be anywhere around the orbit.
                 # Its exact CAD bounds already include the array rotation.
@@ -805,9 +957,9 @@ class DrawingProjector:
                 if not np.allclose(hi-lo,[2*p["radius"],2*p["radius"],p["height"]],rtol=1e-7):
                     return None
                 x,y,_=((lo+hi)/2).tolist()
+                z=float(lo[2])
             if solids and (solids[0][4],solids[0][5])!=(y,x):
                 return None
-            inner=p.get("inner_radius",0)
             radius=p.get("outer_radius",p.get("radius"))
             solids.append((z,z+p["height"],inner,radius,y,x,_longitudinal(item)))
         return solids
@@ -815,8 +967,12 @@ class DrawingProjector:
     def project(self,node_name=None,*,group=None,section=True):
         if node_name is not None and group is not None:
             raise ValueError("请指定实体名或部件组名中的一项。")
-        items=[p for p in self.parts.values() if
-               (node_name is None or p["name"]==node_name) and (group is None or p["group"]==group)]
+        if node_name is not None:
+            items=[self.parts[node_name]] if node_name in self.parts else []
+        elif group is not None:
+            items=self.groups.get(group)
+        else:
+            items=list(self.parts.values())
         if not items:
             raise ValueError("未找到所选的 CAD 零件。")
         boxes=np.asarray([r["bounds_mm"] for r in items],dtype=float)
@@ -826,21 +982,29 @@ class DrawingProjector:
         solids=self._cylinders(items)
         if solids:
             return _round_views(solids,bounds,section)
-        item=self.spec.get(items[0]["group"],{}) if len(items)==1 else {}
+        item=(self.definition(items[0]) or {}) if len(items)==1 else {}
         if item and not (self.radial and node_name is None and group is None):
+            if item.get("operation") in {"bolt_row","nut_row"}:
+                fastener=_fastener_views(item,bounds,section)
+                if fastener is not None:
+                    return fastener
             turned=_turned_part(item,bounds,section)
             if turned is not None:
                 return turned
-        pieces=[self._piece(r["name"]) for r in items]
+        needs_right=self.radial and node_name is None and group is None
+        exact_profile=(item.get("operation")=="profile_extrude" and not item.get("cuts")
+                       and not any(item.get("rotation",[])))
+        if section or needs_right or not exact_profile:
+            pieces=[self._piece(r["name"]) for r in items]
         method="CAD-GLB-feature-edges-depth-tested"
-        if (item.get("operation")=="profile_extrude" and not item.get("cuts")
-                and not any(item.get("rotation",[]))):
+        if exact_profile:
             views={key:_frame(bounds,key) for key in _VIEWS}
             _profile_views(views,item)
             method="CAD-profile-extrusion"
         else:
-            views={name:_project(pieces,bounds,name) for name in _VIEWS}
-        if self.radial and node_name is None and group is None:
+            extents=np.array([[piece[0].min(axis=0),piece[0].max(axis=0)] for piece in pieces])
+            views={name:_project(pieces,bounds,name,extents) for name in _VIEWS}
+        if needs_right:
             views["right"]=_project(pieces,bounds,"right")
         cut=None
         if section:
@@ -855,7 +1019,7 @@ class DrawingProjector:
                     continue
                 paths=_section(*piece[:2],x,span*1.e-7)
                 sliced["visible"].extend(paths)
-                spec=self.spec.get(row["group"],row)
+                spec=self.definition(row) or row
                 axial=abs((lo[0]+hi[0])/2-x)<span*1e-7
                 if not (axial and _longitudinal(spec)):
                     sliced["hatch"].extend(_hatch(paths,pitch,1 if i%2 else -1))
