@@ -483,13 +483,51 @@ def _mesh(part: BuiltPart, tolerance: float) -> Any:
         vertices, faces = part.shape.tessellate(tolerance, 0.15)
     mesh = trimesh.Trimesh(vertices=np.array([[v.x, v.y, v.z] for v in vertices], dtype=float) / 1000,
                            faces=np.asarray(faces, dtype=np.int64), process=True, validate=True)
-    mesh.metadata["vertex_weld_tolerance_mm"] = .00001
-    mesh.metadata["deflection_mode"] = "absolute_mm" if new_aero else "relative"
     if not mesh.is_watertight:
         raise ValueError(f"Tessellation of {part.name} is not watertight")
     # OCCT face triangulation orientation should agree with positive B-rep volume.
     if mesh.volume < 0:
         mesh.invert()
+    return _finish_mesh(part, mesh, "absolute_mm" if new_aero else "relative")
+
+
+def _axial_preview(part, recipe, tolerance):
+    """Planar-ended, uncut coaxial surfaces have an analytic tessellation.
+
+    Recover the exact end circles from the validated recipe. Keep at least
+    OCCT's .15-radian sampling density, refine to the chord-error bound and
+    reject any mismatch with the B-rep. All other surfaces use the kernel.
+    """
+    if (part.operation not in {"tube", "cylinder"} or recipe.get("cuts")
+            or any(recipe["rotation"])):
+        return None
+    import numpy as np
+    import trimesh
+
+    p = recipe["parameters"]
+    ri = p.get("inner_radius", 0.)
+    ro = p.get("outer_radius", p.get("radius"))
+    height = p["height"]
+    x, y, z = recipe["position"]
+    error = min(tolerance/ro, 1.)
+    steps = 4*max(21, math.ceil(math.pi/(4*math.acos(1.-error))))
+    if steps > 512:
+        return None
+    if ri:
+        mesh = trimesh.creation.annulus(ri/1000, ro/1000, height=height/1000, sections=steps)
+    else:
+        mesh = trimesh.creation.cylinder(ro/1000, height=height/1000, sections=steps)
+    mesh.apply_translation(np.array([x, y, z+height*.5])/1000)
+    if not mesh.is_watertight or mesh.volume <= 0:
+        return None
+    return _finish_mesh(part, mesh, "analytic_mm")
+
+
+def _finish_mesh(part, mesh, mode):
+    import numpy as np
+    import trimesh
+    mesh.metadata["vertex_weld_tolerance_mm"] = .00001
+    mesh.metadata["deflection_mode"] = mode
     rgba = np.rint(np.array(part.color) * 255).astype(np.uint8)
     mesh.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(
         name=part.group, baseColorFactor=rgba, metallicFactor=.55, roughnessFactor=.4,
@@ -503,20 +541,43 @@ def _sha(path: Path) -> str:
 
 
 def _export_part_steps(parts, staging: Path, spec_sha256: str) -> None:
+    from io import BytesIO
     from OCP.IFSelect import IFSelect_RetDone
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 
-    temporary_step = staging / "part-writing.step"
+    # Match CQ's exportStep defaults including p-curves and millimetres. Keep
+    # only the current body's STEP in memory and hash the actual ZIP payload.
+    def step_bytes(part):
+        if not hasattr(STEPControl_Writer, "WriteStream"):
+            # Older OCCT bindings only expose the path-based writer.
+            step = staging / "part-writing.step"
+            if part.shape.exportStep(str(step), unit="MM") != IFSelect_RetDone:
+                raise ValueError(f"STEP export failed for part {part.name}")
+            data = step.read_bytes()
+            step.unlink()
+            return data
+        writer = STEPControl_Writer()
+        Interface_Static.SetIVal_s("write.surfacecurve.mode", 1)
+        Interface_Static.SetIVal_s("write.precision.mode", 0)
+        Interface_Static.SetCVal_s("xstep.cascade.unit", "MM")
+        Interface_Static.SetCVal_s("write.step.unit", "MM")
+        stream = BytesIO()
+        if (writer.Transfer(part.shape.wrapped, STEPControl_AsIs) != IFSelect_RetDone
+                or writer.WriteStream(stream) != IFSelect_RetDone):
+            raise ValueError(f"STEP export failed for part {part.name}")
+        return stream.getvalue()
+
     entries = []
     with ZipFile(staging / "parts-step.zip", "w", ZIP_DEFLATED, compresslevel=3) as archive:
         for part in parts:
-            if part.shape.exportStep(str(temporary_step), unit="MM") != IFSelect_RetDone:
-                raise ValueError(f"STEP export failed for part {part.name}")
             entry = f"parts/{part.name}.step"
-            archive.write(temporary_step, entry)
-            entries.append({"name": part.name, "group": part.group, "path": entry, "sha256": _sha(temporary_step)})
+            data = step_bytes(part)
+            archive.writestr(entry, data)
+            entries.append({"name": part.name, "group": part.group, "path": entry,
+                            "sha256": hashlib.sha256(data).hexdigest()})
         archive.writestr("index.json", json.dumps({"schema_version": 1, "units": "mm",
                          "coordinates": "assembly", "spec_sha256": spec_sha256, "parts": entries}, indent=2))
-    temporary_step.unlink()
 
 
 def _inertia_properties(shape):
@@ -542,8 +603,7 @@ def _row_preview(part, recipe, tolerance, masters):
     CAD instances, B-rep bounds, inertias and STEP roundtrips remain independent.
     A pre-tilted local axis cannot be reproduced by a world-Z rotation.
     """
-    if (part.operation not in {"airfoil_blade_row", "profiled_blade_row", "cylinder_row", "bolt_row", "nut_row"}
-            or any(recipe["rotation"][:2])):
+    if part.operation not in ARRAY_OPERATIONS or any(recipe["rotation"][:2]):
         return _mesh(part, tolerance), tolerance, False
     if part.group not in masters:
         mesh = _mesh(part, tolerance)
@@ -633,7 +693,13 @@ def _export_validated(validated, output_dir, *, part_steps, parts_validator=None
         tolerance = max(.02, min(bounds.xlen, bounds.ylen, bounds.zlen) * .01)
         if part.operation in {"profiled_blade", "profiled_blade_row", "aero_blisk"}:
             tolerance = min(tolerance, .06)
-        mesh, tolerance, reused = _row_preview(part, recipes[part.group], tolerance, mesh_masters)
+        recipe = recipes[part.group]
+        mesh = _axial_preview(part, recipe, tolerance)
+        expected = [[bounds.xmin,bounds.ymin,bounds.zmin],[bounds.xmax,bounds.ymax,bounds.zmax]]
+        if mesh is None or not np.allclose(mesh.bounds * 1000, expected, atol=1e-5, rtol=0):
+            mesh, tolerance, reused = _row_preview(part, recipe, tolerance, mesh_masters)
+        else:
+            reused = False
         scene.add_geometry(mesh, node_name=part.name, geom_name=part.name)
         if sections and reused and part.group in pattern_props:
             # Identical members undergo a rigid rotation about the same global Z axis.

@@ -1,7 +1,8 @@
 """Build a self-contained offline browser for drawing-pack instance indexes."""
 from collections.abc import Iterable, Mapping
-from hashlib import blake2s
+from hashlib import blake2s, sha256
 import json
+from pathlib import Path
 import re
 from urllib.parse import quote
 
@@ -23,6 +24,32 @@ _BLADE_CHINESE = re.compile(
 
 def _text(value):
     return str(value).strip() if value is not None else ""
+
+
+def drawing_inventory(receipt):
+    """List instance drawing numbers from the BOM without loading geometry."""
+    raw = Path(receipt["files"]["bom"]).read_bytes()
+    source = json.loads(raw)
+    if source.get("units") != "mm" or not source.get("parts"):
+        raise ValueError("工程图需要包含零件实例的毫米制装配清单。")
+    fingerprint = sha256(raw).hexdigest()[:8].upper()
+    components = (receipt.get("machine") or {}).get("components", [])
+    labels = {part["id"]: part for part in components if "id" in part}
+    rows = []
+    names = set()
+    for i, part in enumerate(source["parts"], 1):
+        name, group = part["name"], part["group"]
+        if not isinstance(name, str) or not name or name in names:
+            raise ValueError("装配清单缺少唯一零件实例。")
+        names.add(name)
+        family = labels.get(group, {})
+        rows.append({
+            "name": name, "group": group, "code": f"{fingerprint}-P{i:04d}",
+            "title": part.get("title") or family.get("label") or group,
+            "module": part.get("module") or family.get("module") or "",
+            "part_no": part.get("part_no") or family.get("part_no") or "",
+        })
+    return {"parts": rows, "assembly_code": f"{fingerprint}-000"}
 
 
 def _relative_path(value):
@@ -106,7 +133,7 @@ def _catalog(parts):
     return {"parts": list(instances.values()), "packages": list(packages.values())}
 
 
-def index_html(parts: Iterable[Mapping], *, assemblies=False) -> str:
+def index_html(parts: Iterable[Mapping], *, assemblies=False, packages=True) -> str:
     """Render packed instances without network resources or a separate data file.
 
     Pass one instance list, a combined list whose links are already relative to
@@ -114,6 +141,8 @@ def index_html(parts: Iterable[Mapping], *, assemblies=False) -> str:
     A batch folder is relative to the HTML file and prefixes its drawing links.
     """
     catalog = _catalog(parts)
+    if not packages:
+        catalog["packages"] = []
     rows = catalog["parts"]
     data = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"))
     data = data.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")

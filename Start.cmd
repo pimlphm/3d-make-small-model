@@ -9,7 +9,7 @@ if not exist "%PY%" (
   py -3.11 -m venv .venv-3dm
   if errorlevel 1 goto fail
 )
-"%PY%" -I -c "import make3d, ezdxf, cadquery; assert make3d.__version__ == '0.7.1'" >nul 2>&1
+"%PY%" -I -c "import make3d, ezdxf, cadquery; assert make3d.__version__ == '0.8.0'" >nul 2>&1
 if errorlevel 1 (
   echo Installing CAD dependencies. First run requires Internet access.
   "%PY%" -m pip install ".[cad]"

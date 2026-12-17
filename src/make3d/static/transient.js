@@ -1,3 +1,4 @@
+import {fetchStudy} from './analysis-fetch.js';
 const stageTints = { startup: '#edf2fa', 'ramp-up': '#e2f1fa', steady: '#e5f2eb', 'ramp-down': '#faefdc', settle: '#f2edf7' };
 const tone = { rpm: '#245c79', x: '#367967', y: '#a7475a' };
 const number = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 5 });
@@ -382,7 +383,7 @@ export function mountTransient(host, { onFrame = () => {}, onClear = () => {} } 
     const pending = new AbortController();
     request = pending;
     try {
-      const response = await fetch(`/api/jobs/${encodeURIComponent(id)}/transient`, { signal: pending.signal });
+      const response = await fetchStudy(`/api/jobs/${encodeURIComponent(id)}/transient`, { signal: pending.signal });
       const data = await response.json();
       if (!response.ok || data.status !== 'complete') throw Error(data.error || data.message || '启停仿真未完成。');
       if (pending !== request) return;
@@ -422,5 +423,5 @@ export function mountTransient(host, { onFrame = () => {}, onClear = () => {} } 
       seek(nearest(view.time, plot.scale.timeAt(event.clientX - plot.canvas.getBoundingClientRect().left)));
     });
   }
-  return { show, clear };
+  return { show, clear, stop };
 }

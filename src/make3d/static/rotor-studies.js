@@ -1,3 +1,4 @@
+import {fetchStudy} from './analysis-fetch.js';
 const el = (tag, text) => {
   const n = document.createElement(tag);
   if (text !== undefined) n.textContent = text;
@@ -118,7 +119,7 @@ export function mountStudies(host) {
     const request = abort = new AbortController();
     host.hidden=false; host.textContent='计算转子特性…';
     try {
-      const response = await fetch('/api/jobs/'+encodeURIComponent(jobId)+'/studies',{signal:request.signal});
+      const response = await fetchStudy('/api/jobs/'+encodeURIComponent(jobId)+'/studies',{signal:request.signal});
       const result = await response.json();
       if (request.signal.aborted) return;
       if(!response.ok || !result.shafts?.length) throw Error(result.error || '转子结果不完整');

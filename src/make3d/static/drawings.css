@@ -42,7 +42,16 @@
 #drawing-catalog-rows:empty {display:none}
 .drawing-catalog-group {display:flex;align-items:center;gap:10px;background:#e8f0ed;color:#345851;min-height:27px;padding:3px 9px;font-size:12px;position:sticky;top:0;z-index:1}
 .drawing-catalog-group span {color:#486963;font-weight:600}
-.drawing-catalog-item {display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;padding:5px 8px;border:0;border-bottom:1px solid #e5eeea;border-radius:0;background:white;text-align:left;min-height:33px;color:var(--ink)}
+#drawing-batch-actions {display:flex;gap:6px 9px;flex-wrap:wrap;align-items:center;margin:9px 0;font-size:12px}
+#drawing-batch-actions[hidden],#drawing-check-module[hidden] {display:none}
+#drawing-batch-actions button {font-size:12px;padding:6px 9px}
+#drawing-selected-export {background:#e8f3ef;border-color:#bcd4c9;color:#24594d}
+#drawing-checked-count,#drawing-selected-progress {color:var(--muted);font-size:12px}
+#drawing-selected-progress {margin:4px 0}
+#drawing-selected-progress:empty {display:none}
+.drawing-catalog-row {display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;background:white;border-bottom:1px solid #e5eeea}
+.drawing-catalog-check {width:16px;height:16px;margin:0;justify-self:center;accent-color:var(--accent)}
+.drawing-catalog-item {display:grid;grid-template-columns:114px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;padding:5px 8px;border:0;border-radius:0;background:white;text-align:left;min-height:33px;color:var(--ink)}
 .drawing-catalog-item:hover,.drawing-catalog-item[aria-current=true] {background:#e7f5ef;color:#24594d}
 .drawing-catalog-item[aria-current=true] {box-shadow:inset 3px 0 var(--accent)}
 .drawing-catalog-item:focus-visible {position:relative;z-index:2;outline-offset:-2px}
@@ -52,7 +61,7 @@
 #drawing-pages {display:flex;justify-content:flex-end;align-items:center;gap:8px;color:var(--muted);font-size:12px}
 #drawing-pages[hidden] {display:none}
 #drawing-filter-reset:disabled,#drawing-pages button:disabled {opacity:.5}
-@container(max-width:540px) {#drawing-filters{grid-template-columns:1fr 1fr}#drawing-filters label:first-child{grid-column:1/-1}.drawing-catalog-item{grid-template-columns:46px minmax(0,1fr) minmax(0,88px)}}
+@container(max-width:540px) {#drawing-filters{grid-template-columns:1fr 1fr}#drawing-filters label:first-child{grid-column:1/-1}.drawing-catalog-item{grid-template-columns:minmax(0,112px) minmax(0,1fr)}.drawing-catalog-part-no{grid-column:2}}
 #inspection {font-size:13px;line-height:1.6}
 #inspection[aria-busy=true] #qc-work {opacity:.55}
 #inspection small {color:var(--muted);font-size:12px}

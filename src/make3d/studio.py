@@ -6,6 +6,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -17,7 +18,12 @@ from urllib.parse import unquote, urlparse
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from .sketch import DEFAULT_MODEL, MAX_IMAGE_BYTES, build_sketch, prepare_image, vision_status
+# Small dense rotor systems are latency bound. Avoid BLAS oversubscription
+# in the interactive server while keeping explicit administrator settings.
+for _key in ("OPENBLAS_NUM_THREADS","MKL_NUM_THREADS","OMP_NUM_THREADS"):
+    os.environ.setdefault(_key,"1")
+
+from .sketch import DEFAULT_MODEL, MAX_IMAGE_BYTES, build_sketch, vision_status
 
 
 def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
@@ -25,6 +31,19 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
     output_dir.mkdir(parents=True, exist_ok=True)
     static = Path(__file__).resolve().parent / "static"
     jobs = {}
+    # Same-session, immutable input identity. Never reuse modified recipes or
+    # copy annotations from a different upload. Keep only live job references.
+    recent_inputs = {}
+    fault_lock = RLock()
+    analysis_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="make3d-analysis")
+    analysis_tasks = {}
+    def warm_geometry():
+        # Load shared native libraries during the first idle page render.
+        # No model, CAD document or inference task is started here.
+        import cadquery
+        import scipy.ndimage
+        import trimesh
+    warmup = []
     lock = RLock()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="make3d-sketch")
     from .fe_studio import FEWorkspace
@@ -147,6 +166,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         environment.update({key: "1" for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")})
         environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment["MAKE3D_DEFER_RUNS"] = "1"
         command = [sys.executable, "-B", "-m", "make3d.sketch_dynamics", str(receipt_path), str(folder)]
         try:
             folder.mkdir(exist_ok=True)
@@ -170,6 +190,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         return failure
 
     packs = {}
+    selected_packs = {}
     pack_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="make3d-drawings")
 
     def request_pack(identifier, receipt, folder, start, choices):
@@ -188,21 +209,56 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     packs[identifier].update(status="failed", error=str(exc))
         with lock:
             current = packs.get(identifier)
-            if not current or (start and current["status"] != "running"):
+            if current is None and not start:
+                return dict(status="idle", done=0, total=0)
+            if start and (current is None or current["status"] != "running"):
                 packs[identifier] = dict(status="running", done=0, total=0)
                 pack_executor.submit(work)
             return packs[identifier].copy()
+
+    def request_selected_pack(identifier, receipt, folder, request, choices):
+        from .selected_drawings import export_selection, select_instances
+
+        if request.get("start") is not True:
+            token = request.get("batch")
+            with lock:
+                state = selected_packs.get((identifier, token)) if isinstance(token, str) else None
+                if state is None:
+                    raise ValueError("未找到该批选中图纸。")
+                return state.copy()
+
+        parts = select_instances(receipt, request.get("nodes"))
+        token = uuid4().hex
+        key = identifier, token
+
+        def work():
+            def progress(done, total):
+                with lock:
+                    selected_packs[key].update(done=done, total=total)
+            try:
+                result = export_selection(receipt, folder, parts, options=choices, progress=progress)
+                with lock:
+                    selected_packs[key].update(status="complete", href=f"/artifacts/{identifier}/{result['file']}")
+            except Exception as exc:
+                with lock:
+                    selected_packs[key].update(status="failed", error=str(exc))
+
+        with lock:
+            state = dict(status="running", batch=token, done=0, total=len(parts))
+            selected_packs[key] = state
+            pack_executor.submit(work)
+            return state.copy()
 
     recent_axial_projector = None
 
     def render_drawing(identifier, result, request, route="/api/drawings"):
         nonlocal recent_axial_projector
-        from .engineering_drawing import drawing
         folder=(output_dir/identifier).resolve()
         if folder.parent!=output_dir:
             raise ValueError("任务目录无效")
         files={}
-        for name in ("glb","bom","step","parts_zip"):
+        required = ("bom",) if route == "/api/drawing-inventory" else ("glb","bom","step","parts_zip")
+        for name in required:
             href=result["files"].get(name,"")
             if name == "parts_zip" and not href:
                 continue
@@ -211,10 +267,13 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 raise ValueError("此任务缺少建模文件，请重新导入")
             files[name]=path
         receipt = {**result, "files": files}
+        if route == "/api/drawing-inventory":
+            from .fleet_catalog import drawing_inventory
+            return drawing_inventory(receipt)
         mode = request.get("section_mode")
         if mode not in (None, "full", "half"):
             raise ValueError("请选择轴向全剖或轴向半剖")
-        choices_path = folder/(f"drawing-{mode}-choices.json" if mode and route != "/api/drawing-pack"
+        choices_path = folder/(f"drawing-{mode}-choices.json" if mode and route in ("/api/drawings", "/api/inspection")
                                else "drawing-choices.json")
         def read_choices():
             return json.loads(choices_path.read_bytes()) if choices_path.exists() else {}
@@ -222,6 +281,9 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             choices = read_choices()
         if route == "/api/drawing-pack":
             return request_pack(identifier, receipt, folder, request.get("start") is True, choices)
+        if route == "/api/drawing-selection":
+            return request_selected_pack(identifier, receipt, folder, request, choices)
+        from .engineering_drawing import drawing
         node = request.get("node")
         group = request.get("group")
         from .drafting import section_orientation
@@ -259,28 +321,55 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         return {**meta,"dxf":base+"dxf","svg":base+"svg",
                 "review_url":"/artifacts/"+(out/"drafting.json").relative_to(output_dir).as_posix()}
 
-    def run(identifier, function):
+    def schedule_analyses(identifier, result):
+        # The response worker publishes each study atomically. Geometry,
+        # selection, and fault injection never wait for a time-history solve.
+        dyn=result.get("dynamics") or {}
+        pending=[n for n,r in (dyn.get("analyses") or {}).items() if r.get("status")=="pending"]
+        if not pending:
+            return
+        folder=(output_dir/identifier/"dynamics").resolve()
+        if folder.parent.parent!=output_dir or not folder.is_dir():
+            return
+        path=folder/"dynamic-report.json"
+        def work():
+            from .automatic_runs import run_analyses
+            report=json.loads(path.read_bytes())
+            def ready(name,record):
+                report["analyses"][name]=record
+                dest=path.with_suffix(".tmp")
+                dest.write_text(json.dumps(report,ensure_ascii=False,allow_nan=False,indent=2),encoding="utf8")
+                dest.replace(path)
+                fresh=public_dynamics(folder.parent)
+                with lock:
+                    if identifier in jobs:
+                        previous=jobs[identifier]["result"]
+                        jobs[identifier]["result"]={**previous,"dynamics":fresh}
+            run_analyses(result,folder/"dynamic-model.npz",folder,on_ready=ready,requested=pending)
+        with lock:
+            if identifier not in analysis_tasks:
+                analysis_tasks[identifier]=analysis_pool.submit(work)
+
+    def run(identifier, function, signature=None):
         update(identifier, status="running")
         try:
+            started = time.monotonic()
             receipt = function(lambda message: update(identifier, message=message))
+            first = public_result(receipt)
+            if {"step","glb","bom"} <= first["files"].keys():
+                update(identifier, result=first, model_ready=True, preview=None,
+                       geometry_seconds=round(time.monotonic()-started,3))
             failure = build_dynamics(identifier, receipt)
             result = public_result(receipt)
             if failure:
                 result["dynamics"] = failure
-            # A large assembly stays interactive while its detailed views are projected on demand.
-            large=(result.get("machine") or {}).get("physical_count",0)>600
-            if not large and result.get("spec") and {"bom","glb","step"} <= result["files"].keys():
-                update(identifier, message="生成二维工程图")
-                try:
-                    sheet = render_drawing(identifier, result, {})
-                    result.update(drawing=sheet)
-                    result["files"].update(engineering_dxf=sheet["dxf"],engineering_svg=sheet["svg"])
-                    record=output_dir/identifier/"drawing.json"
-                    record.write_text(json.dumps(sheet,ensure_ascii=False),encoding="utf8")
-                except Exception as exc:
-                    result["drawing_error"]=str(exc)
             message = "已完成实体与有限元动力学模型" if (result["dynamics"] or {}).get("status") == "complete" else "已完成实体校验和导出"
-            update(identifier, status="complete", message=message, result=result)
+            update(identifier, status="complete", message=message, result=result, preview=None,
+                   total_seconds=round(time.monotonic()-started,3))
+            schedule_analyses(identifier,result)
+            if signature and result["files"].get("glb") and (result.get("dynamics") or {}).get("status") == "complete":
+                with lock:
+                    recent_inputs[signature]=identifier
         except Exception as error:
             update(identifier, status="failed", message=str(error))
 
@@ -292,6 +381,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             super().server_close()
             executor.shutdown(wait=False, cancel_futures=True)
             pack_executor.shutdown(wait=False, cancel_futures=True)
+            analysis_pool.shutdown(wait=False, cancel_futures=True)
             fe_workspace.close()
             blade_workspace.close()
 
@@ -318,7 +408,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             if not target.is_relative_to(root) or not target.is_file():
                 self.respond(404, {"error": "File not found"})
                 return
-            payload = target.read_bytes()
+            length = target.stat().st_size
             content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             if target.suffix == ".svg":
                 content_type = "image/svg+xml"
@@ -326,10 +416,14 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 content_type = "text/javascript; charset=utf-8"
             self.send_response(200)
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Length", str(length))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            self.wfile.write(payload)
+            try:
+                with target.open("rb") as stream:
+                    shutil.copyfileobj(stream,self.wfile,1024*1024)
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                pass
 
         def send_shaft_response(self, identifier, job, analysis):
             result = job.get("result", {})
@@ -347,6 +441,14 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 if not matrix.is_relative_to(job_dir):
                     raise OSError("Matrix is outside the modeling job")
                 record = (dynamics.get("analyses") or {}).get(analysis)
+                if record and record.get("status")=="pending":
+                    schedule_analyses(identifier,result)
+                    task=analysis_tasks.get(identifier)
+                    if task is None or (task.done() and (task.cancelled() or task.exception() is not None)):
+                        self.respond(422,{"error":"后台工况计算未完成，请检查模型和本机计算记录。"})
+                        return
+                    self.respond(202,{"status":"pending","message":"正在计算工况"})
+                    return
                 saved = matrix.with_name(analysis+".json")
                 if record and record.get("status") == "failed":
                     self.respond(422, {"error":record["message"]})
@@ -387,6 +489,9 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             path = urlparse(self.path).path
             if path in {"/", "/index.html"}:
                 self.send_file(static, "index.html")
+                with lock:
+                    if not warmup:
+                        warmup.append(executor.submit(warm_geometry))
             elif path in {"/rotor", "/rotor/"}:
                 self.send_file(static, "rotor.html")
             elif path in {"/test-runs", "/test-runs/"}:
@@ -415,7 +520,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 self.respond(200, {"families": {**MACHINE_FAMILIES, FAMILY: TITLE}})
             elif path == "/api/jobs":
                 with lock:
-                    self.respond(200, {"jobs": [{key: value for key, value in job.items() if key != "result"}
+                    self.respond(200, {"jobs": [{key: value for key, value in job.items() if key not in {"result","preview"}}
                                                 for job in sorted(jobs.values(), key=lambda item: item["created"], reverse=True)]})
             elif path == "/api/skills":
                 from .skillpack import list_engine_skills
@@ -435,6 +540,12 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 elif separator:
                     self.send_shaft_response(identifier, job, subroute)
                 else:
+                    if job["status"]=="complete":
+                        schedule_analyses(identifier,job["result"])
+                    # Lightweight polls after the client has mounted the GLB.
+                    if urlparse(self.path).query=="brief" and job["status"]=="running":
+                        job.pop("result",None)
+                        job.pop("preview",None)
                     self.respond(200, job)
             else:
                 self.respond(404, {"error": "Unknown route"})
@@ -478,15 +589,50 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 self.respond(403, {"error": "Same-origin local requests only"})
                 return
             path = urlparse(self.path).path
-            if path in {"/api/drawings", "/api/inspection", "/api/drawing-pack"}:
+            if path == "/api/faults":
                 try:
-                    body=self.body(maximum=128*1024 if path == "/api/inspection" else 16*1024)
+                    body=self.body(maximum=4096)
+                    identifier=body.pop("job",None)
+                    with lock:
+                        job=jobs.get(identifier) if isinstance(identifier,str) else None
+                    if not job or job.get("status")!="complete" or set(body)-{"fault","rpm","severity","shaft"}:
+                        raise ValueError("请先选取已计算的轴系模型和有效的故障参数。")
+                    result=job["result"]
+                    dyn=result.get("dynamics") or {}
+                    if dyn.get("model_type")!="shaft-beam" or dyn.get("status")!="complete":
+                        raise ValueError("此模型没有可用于故障注入的轴系梁单元。")
+                    folder=(output_dir/identifier).resolve()
+                    matrix=(folder/"dynamics"/"dynamic-model.npz").resolve()
+                    if folder.parent!=output_dir or not matrix.is_relative_to(folder) or not matrix.is_file():
+                        raise ValueError("未找到有效的轴系矩阵。")
+                    family=(result.get("machine") or {}).get("family")
+                    from .fault_injection import solve_fault
+                    started=time.perf_counter()
+                    with fault_lock:
+                        case=solve_fault(matrix,result.get("spec") or {},machine_family=family,**body)
+                    for entry in (dyn.get("analyses") or {}).values():
+                        digest=entry.get("source_model_sha256") if isinstance(entry,dict) else None
+                        if digest and case["source_model_sha256"]!=digest:
+                            raise ValueError("矩阵与当前分析版本不匹配，请重新计算后再注入。")
+                    case["compute_ms"]=round(1000*(time.perf_counter()-started),2)
+                    self.respond(200,case)
+                except (ValueError,TypeError,KeyError,OSError,OverflowError) as exc:
+                    self.respond(400,{"error":str(exc)})
+                except Exception:
+                    self.respond(500,{"error":"稳态故障计算未收敛，请降低程度或调整转速后重试。"})
+                return
+            if path in {"/api/drawings", "/api/inspection", "/api/drawing-pack", "/api/drawing-inventory", "/api/drawing-selection"}:
+                try:
+                    limit = {"/api/inspection": 128*1024, "/api/drawing-selection": 1024*1024}.get(path, 16*1024)
+                    body=self.body(maximum=limit)
                     identifier=body.get("job")
                     with lock:
                         job=jobs.get(identifier) if isinstance(identifier,str) else None
-                    if not job or job.get("status")!="complete":
+                        ready = job and (job.get("status") == "complete" or job.get("model_ready") is True)
+                        result = job.get("result") if ready else None
+                    if not result or not isinstance(result.get("files"), dict):
                         raise ValueError("请先完成三维建模")
-                    sheet=render_drawing(identifier,job["result"],body,path)
+                    sheet=render_drawing(identifier,result,body,path)
                     self.respond(200,sheet)
                 except (ValueError,KeyError,TypeError,OSError) as exc:
                     self.respond(400,{"error":str(exc)})
@@ -520,6 +666,7 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 body = self.body()
                 identifier = uuid4().hex
                 job_dir = output_dir / identifier
+                signature=None
                 if path == "/api/machines":
                     from .machine_sketch import build_machine_template
                     from .rotating_machines import MACHINE_FAMILIES
@@ -542,6 +689,19 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                     if not data or len(data) > MAX_IMAGE_BYTES:
                         raise ValueError("Upload a PNG or JPEG image no larger than 10 MB.")
                     workflow=body.get('workflow','auto')
+                    detailed=body.get("detailed",False)
+                    if not isinstance(detailed,bool) or not isinstance(workflow,str):
+                        raise ValueError("无效的识别选项。")
+                    if workflow in {"auto","shaft_dxf"} and not detailed and isinstance(body.get("family",""),str):
+                        signature=(hashlib.sha256(data).digest(),workflow,prompt,body.get("family"),model)
+                        with lock:
+                            prior=jobs.get(recent_inputs.get(signature))
+                        if prior:
+                            required=[prior["result"]["files"].get(k) for k in ("glb","bom","step")]
+                            required.append(prior["result"]["dynamics"]["files"].get("model_npz"))
+                            if all(href and (output_dir/href.removeprefix("/artifacts/")).is_file() for href in required):
+                                self.respond(202,{"id":prior["id"],"status":"complete","reused":True})
+                                return
                     if workflow == "shaft_dxf":
                         from .shaft_dxf import build_shaft_dxf
                         if b"SECTION" not in data[:4096] or b"\0" in data:
@@ -557,19 +717,23 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                             raise ValueError("请选择有效的旋转机械类型。")
                         if workflow not in {'auto','engine','axial','cad','profile'}:
                             raise ValueError('Unsupported sketch workflow')
-                        if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")):
-                            raise ValueError("请选择有效的 PNG 或 JPEG 图片。")
+                        from .fast_sketch import normalize_upload
+                        normalized=normalize_upload(data)
                         job_dir.mkdir()
                         image_path = job_dir / "uploaded-sketch"
-                        image_path.write_bytes(data)
-                        prepare_image(image_path)
-                        if family is not None:
-                            from .machine_sketch import build_rotating_sketch
-                            function = lambda progress: build_rotating_sketch(image_path,prompt,job_dir,family=family,
-                                                                          progress=progress,endpoint=endpoint,model=model)
-                        else:
-                            function = lambda progress: build_sketch(image_path, prompt, job_dir,
-                                                                      progress=progress, endpoint=endpoint, model=model,workflow=workflow)
+                        if normalized is not data:
+                            (job_dir/"original-upload").write_bytes(data)
+                        image_path.write_bytes(normalized)
+                        def preview(draft):
+                            # Only a view until recognition selects the final assembly.
+                            result=public_result(draft)
+                            if result["files"].get("glb"):
+                                update(identifier,preview={"glb":result["files"]["glb"],"spec":draft.get("spec"),
+                                                           "type":draft.get("preview_type")})
+                        options=dict(interactive=True, family=family, detailed=detailed,
+                                     on_preview=preview) if workflow=="auto" else {}
+                        function = lambda progress: build_sketch(image_path, prompt, job_dir, progress=progress,
+                            endpoint=endpoint, model=model,workflow=workflow, **options)
                 elif path == "/api/rebuild-radial":
                     parent_id=body.get("parent_job")
                     diameter=body.get("outer_diameter_mm")
@@ -726,9 +890,14 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                         self.respond(409, {"error": "A modeling job is already running."})
                         return
                     if len(jobs) >= 64:
-                        jobs.pop(next(iter(jobs)))
+                        expired=next(iter(jobs))
+                        jobs.pop(expired)
+                        analysis_tasks.pop(expired,None)
+                        for key,value in list(recent_inputs.items()):
+                            if value==expired:
+                                del recent_inputs[key]
                     jobs[identifier] = job
-                    executor.submit(run, identifier, function)
+                    executor.submit(run, identifier, function, signature)
                 self.respond(202, {"id": identifier, "status": "queued"})
             except (ValueError, TypeError, KeyError) as error:
                 self.respond(400, {"error": str(error)})

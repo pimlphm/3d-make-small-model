@@ -389,9 +389,9 @@ def build_axial_sketch(image_path, prompt, out, *, progress=None, **kwargs):
         raise
 
 
-def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, model=DEFAULT_MODEL, seed=0, **kwargs):
+def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, model=DEFAULT_MODEL, seed=0, selection=None, vision_only=False, **kwargs):
     """Select the workflow from the actual image, then invoke the chosen tool."""
-    if not prompt.strip():
+    if not prompt.strip() and selection is None and not vision_only:
         from .shaft_profile import trace_shaft_profile, build_shaft_sketch
         trace = trace_shaft_profile(image_path)
         if trace is not None:
@@ -400,7 +400,7 @@ def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, 
         radial = trace_radial_profile(image_path)
         if radial is not None:
             return build_radial_sketch(image_path, out, profile=radial, progress=progress)
-    decision, selection_metrics = classify_sketch(image_path, prompt, progress=progress,
+    decision, selection_metrics = selection or classify_sketch(image_path, prompt, progress=progress,
                                                  endpoint=endpoint, model=model, seed=seed)
     if decision["workflow"] == "axial_assembly":
         from .engine_pipeline import build_engine_sketch
@@ -420,7 +420,7 @@ def build_auto_sketch(image_path, prompt, out, *, progress=None, endpoint=None, 
             from .rotor_stack import build_rotor_stack_sketch
             receipt = build_rotor_stack_sketch(image_path, out, rotor_rows=_labeled_rotor_rows(decision["observed_features"]),
                                                progress=progress)
-        elif decision["workflow"] == "hand_profile" or (decision["workflow"] == "cad" and not prompt.strip()):
+        elif not vision_only and (decision["workflow"] == "hand_profile" or (decision["workflow"] == "cad" and not prompt.strip())):
             from .hand_workflow import try_hand_profile
             receipt = try_hand_profile(image_path, out, progress=progress)
         if receipt is None:

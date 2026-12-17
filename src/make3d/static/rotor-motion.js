@@ -78,8 +78,8 @@ export function rotorMotion(THREE, entries, model, spec) {
     }
   }
   function apply(frame,scale) {
-    if(!frame || frame.time_s===0) {reset();return;}
-    spin.setFromAxisAngle(axis,frame.phase_rad/100);
+    if(!frame || (frame.time_s===0 && !frame.fault)) {reset();return;}
+    spin.setFromAxisAngle(axis,frame.fault ? frame.phase_rad : frame.phase_rad/100);
     for (const {role,part,instances} of active) {
       const ids=locate(frame,role.shaft);
       if(ids.length<2)continue;

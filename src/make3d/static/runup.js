@@ -1,3 +1,4 @@
+import {fetchStudy} from './analysis-fetch.js';
 const SWEEP_PLAYBACK_MS = 12000;
 const MAX_PLAYBACK_HZ = 2.4;
 const TWO_PI = 2 * Math.PI;
@@ -365,7 +366,7 @@ export function mountRunup(host) {
     const pending = new AbortController();
     request = pending;
     try {
-      const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/runup`, { signal: pending.signal });
+      const response = await fetchStudy(`/api/jobs/${encodeURIComponent(jobId)}/runup`, { signal: pending.signal });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '扫速计算暂时不可用。');
       if (request !== pending) return;

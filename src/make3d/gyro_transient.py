@@ -28,20 +28,43 @@ def _integrate(m, k, c, j, force, omega, excitation, dt, stride, scale, probe, a
     spin = 1j*r*g
     history = np.zeros(((len(omega)-1)//stride+1, 2*n), complex)
     check = np.unique(np.linspace(1, len(omega)-1, 129, dtype=int))
-    snapshots = []
+    snapshots = np.empty((len(check) if audit else 0, 2, 2*n), complex)
+    monitor = 0
     target = check[0] if audit else -1
-    for i in range(1, len(omega)):
-        if i == target:
-            before = state.copy()
-        p = operator@state - p + rhs*(excitation[i-1]+excitation[i])
-        velocity = p/(1-spin*omega[i])
-        q += r*(v+velocity)
-        v[:] = velocity
-        if i % stride == 0:
-            history[i//stride] = state
-        if i == target:
-            snapshots.append((before, state.copy()))
-            target = check[len(snapshots)] if len(snapshots)<len(check) else -1
+    # Precompute the known factors in small contiguous tiles. Only the
+    # state recurrence remains sequential. Preserve the complex128 order
+    # of the two-grid reference method and every original sample point.
+    # Process short contiguous row panels as a batched GEMV. For the small
+    # beam matrices even a single BLAS thread-team launch per time step
+    # can cost much more than all arithmetic. Bound work per panel without
+    # changing the summation order within a row or global thread settings.
+    rows = min(n, 16 if n <= 96 else 8 if n <= 192 else 4)
+    panels = np.pad(operator, ((0, (-n) % rows), (0, 0))).reshape(-1, rows, 2*n)
+    products = np.empty(panels.shape[:2], complex)
+    product = products.ravel()[:n]
+    velocity = np.empty_like(p)
+    increment = np.empty_like(p)
+    for start in range(1, len(omega), 256):
+        stop = min(start+256, len(omega))
+        impulses = (excitation[start-1:stop-1]+excitation[start:stop])[:, None]*rhs
+        divisors = 1 - spin*omega[start:stop, None]
+        for i, (impulse, divisor) in enumerate(zip(impulses, divisors), start):
+            if i == target:
+                snapshots[monitor, 0] = state
+            np.matmul(panels, state, out=products)
+            np.subtract(product, p, out=p)
+            p += impulse
+            np.divide(p, divisor, out=velocity)
+            np.add(v, velocity, out=increment)
+            increment *= r
+            q += increment
+            v[:] = velocity
+            if i % stride == 0:
+                history[i//stride] = state
+            if i == target:
+                snapshots[monitor, 1] = state
+                monitor += 1
+                target = check[monitor] if monitor < len(check) else -1
 
     observed = history[:, n:] @ b[probe].T
     if not audit:

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/hand-profile.css">
   <link rel="stylesheet" href="/static/drawings.css">
   <link rel="stylesheet" href="/static/axial-view.css">
+  <link rel="stylesheet" href="/static/faults.css">
   <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -33,10 +34,11 @@
         <button id="apply-machine" type="button" hidden>按此机型重建</button>
       </div>
       <label class="upload" id="dropzone" for="image">
-        <input id="image" type="file" accept="image/png,image/jpeg,.dxf" aria-label="导入草图">
+        <input id="image" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,image/gif,image/svg+xml,.dxf" aria-label="导入草图">
         <img id="sketch-preview" alt="草图预览" hidden>
-        <span id="upload-label"><strong>导入草图</strong><small>PNG / JPG / 轴系 DXF · 10 MB</small></span>
+        <span id="upload-label"><strong>导入草图</strong><small>图片 / SVG / 轴系 DXF · 10 MB</small></span>
       </label>
+      <button id="refine-sketch" type="button" hidden title="使用本地视觉模型重新识别装配，保留本次结果">深入识别</button>
       <button id="generate" class="primary" type="submit" hidden>重试</button>
     </form>
     <div id="model-status" class="model-status error" role="status" hidden></div>
@@ -85,8 +87,10 @@
       <a href="#machine-inspector" id="parts-nav" hidden>三维零件</a>
       <a href="#drawing-panel" id="drawing-nav" hidden>工程图</a>
       <a href="#auto-fe">动力学</a>
+      <a href="#fault-panel" id="fault-nav" aria-expanded="false" hidden>故障模拟</a>
       <a href="#result">导出</a>
     </nav>
+    <section id="fault-panel" hidden aria-label="稳速故障注入"></section>
     <section id="hand-profile" class="hand-profile-panel" aria-labelledby="hand-profile-heading" hidden></section>
     <section id="machine-inspector" class="machine-inspector" aria-labelledby="machine-inspector-heading" hidden></section>
     <section id="drawing-panel" aria-label="工程图" hidden></section>

@@ -7,7 +7,24 @@ let workspaceVersion = 0;
 let displayModel = () => {};
 let clearViewer = () => {};
 let highlightModel = () => {}, isolateJoint = () => {};
-let setTransientFrame = () => {};
+let setTransientFrame = () => {}, setMotionModel = () => {}, playFault = () => {};
+let partialJob, previewGLB, displayReady=false, lastSelectedInput;
+import {mountFaults} from './faults.js';
+const faults=mountFaults({
+  onFrame:frame=>setTransientFrame(frame),
+  onPlay:on=>playFault(on),
+  onActivate:()=>{
+    transientView?.stop();
+    if (!$('restore-assembly').hidden) isolateJoint([]);
+    if ($('viewport').classList.contains('axial-active')) $('view-exterior').click();
+    if ($('explode').valueAsNumber) { $('explode').value=0; $('explode').oninput(); }
+    $('motion-play').textContent='三维回放';
+  },
+  onRelease:()=>{
+    setTransientFrame(null);
+    $('motion-play').textContent=document.querySelector('.tv-play')?.textContent || '播放';
+  }
+});
 let conceptRecipe;
 import {axialViewer} from './axial-view.js';
 import {rotorMotion} from './rotor-motion.js';
@@ -39,6 +56,7 @@ function runningLabel(message = '') {
 }
 function busy(value) {
   isBusy = value;
+  $('refine-sketch').disabled=value;
   $('image').disabled = value; $('generate').disabled = value; $('rebuild').disabled = value; $('rebuild-concept').disabled = value;
   $('history').disabled = value;
   $('machine-family').disabled = value;
@@ -53,6 +71,8 @@ function busy(value) {
 }
 import {closeDrawing,showDrawing} from '/static/drawings.js';
 function hideModelOutput() {
+  faults.clear();partialJob=previewGLB=undefined;displayReady=false;
+  $('refine-sketch').hidden=true;
   closeDrawing();
   clearViewer();
   selectedParts = [];
@@ -89,7 +109,7 @@ function resetWorkspace() {
   workspaceVersion += 1;
   clearTimeout(polling);
   activeJob = undefined;
-  selectedFile = undefined;
+  selectedFile = lastSelectedInput = undefined;
   sketchSubmission = false;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = undefined;
@@ -244,9 +264,9 @@ async function checkModel() {
   const notice = $('model-status');
   try {
     const model = await jsonFetch('/api/model');
-    notice.textContent = model.vision ? '' : '图片输入未就绪';
+    notice.textContent = model.vision ? '' : '本地视觉模型未就绪，仍可按轮廓建模。';
     notice.hidden = Boolean(model.vision);
-  } catch (error) { notice.textContent = '图片输入未就绪'; notice.title = error.message; notice.hidden = false; }
+  } catch (error) { notice.textContent = '仍可按轮廓建模。'; notice.title = error.message; notice.hidden = false; }
 }
 async function history() {
   const data = await jsonFetch('/api/jobs');
@@ -264,6 +284,9 @@ async function showResult(result, jobId, version) {
   $('result-nav').hidden = false;
   $('auto-fe').hidden = false;
   showDynamics(result.dynamics);
+  faults.show(jobId,result.dynamics);
+  if (lastSelectedInput===selectedFile && selectedFile && !/\.dxf$/i.test(selectedFile.name))
+    $('refine-sketch').hidden=false;
   if (result.hand_profile) {
     handProfileModule ??= import('/static/hand-profile.js');
     handProfileModule.then(({mountHandProfile}) => {
@@ -324,7 +347,7 @@ async function showResult(result, jobId, version) {
     transientModule.then(async ({mountTransient}) => {
       if (workspaceVersion !== version) return;
       transientView ??= mountTransient($('transient-workspace'), {
-        onFrame: frame => setTransientFrame(frame), onClear: () => setTransientFrame(null)
+        onFrame: frame => { if (!faults.active) setTransientFrame(frame); }, onClear: () => {if(!faults.active)setTransientFrame(null);}
       });
       await transientView.show(result.dynamics, {jobId});
       if (workspaceVersion === version && location.hash === '#transient-workspace') {
@@ -353,7 +376,7 @@ async function showResult(result, jobId, version) {
   const kindTitles = {turbofan:'涡扇发动机', axial_compressor:'轴流压气机', axial_turbine:'轴流涡轮'};
   $('model-title').textContent = result.metrics?.source === 'reference-template'
     ? result.machine.family_label + ' · 示例'
-    : result.hand_profile ? '手绘零件' : result.machine?.family_label ||
+    : result.workflow==='universal_sketch' ? '草图补形 · 概念件' : result.hand_profile ? '手绘零件' : result.machine?.family_label ||
     kindTitles[result.recipe?.model_kind || result.structure_graph?.engine_kind] || (result.spec?.name || '三维装配').replaceAll('_', ' ');
   $('interpretation').textContent = result.metrics?.interpretation || '根据已编辑的模型参数重新构建。';
   textList('features', result.metrics?.observed_features);
@@ -372,6 +395,12 @@ async function showResult(result, jobId, version) {
       : result.machine
       ? '专用旋转机械概念装配。可在零件清单中查看独立实体、图纸标注和自动补全尺寸。'
       : '参数化概念装配。可核对尺寸、孔和装配关系。';
+  if (result.metrics?.source==='bilateral-row-fit') {
+    $('geometry-scope').textContent='机匣轮廓和各排位置来自图像。直径暂取 1000 mm，长度按图像比例估算，内部零件为概念补全。';
+  }
+  if (result.workflow==='universal_sketch') {
+    $('geometry-scope').textContent='依据可见线条补形。厚度和内部凸起为估计，打开原图测量对照可核对。';
+  }
   if (result.structure_graph) {
     $('geometry-scope').textContent = result.geometry_coverage?.structure_gate_axial_fallback
       ? '按剖面生成的轴向概念装配。部件识别和仍未确认的结构见下方。'
@@ -403,7 +432,9 @@ async function showResult(result, jobId, version) {
     a.download = ''; (['step', 'glb', 'stl'].includes(key) ? $('downloads') : otherDownloads).append(a);
   }
   $('extra-downloads').hidden = !otherDownloads.childElementCount;
-  if (result.files.glb) {
+  if (displayReady && previewGLB===result.files.glb) {
+    setMotionModel(result.dynamics,result.spec);
+  } else if (result.files.glb) {
     try { await displayModel(result.files.glb,result.structure_graph || {},result.dynamics,result.spec,result.machine); }
     catch (error) {
       if (workspaceVersion !== version) return;
@@ -430,7 +461,7 @@ async function poll(id, version) {
   if (workspaceVersion !== version) return;
   clearTimeout(polling);
   try {
-    const job = await jsonFetch('/api/jobs/' + encodeURIComponent(id));
+    const job = await jsonFetch('/api/jobs/' + encodeURIComponent(id)+(partialJob===id?'?brief':''));
     if (workspaceVersion !== version) return;
     if (job.status === 'complete') {
       $('progress').hidden = true;
@@ -440,9 +471,29 @@ async function poll(id, version) {
       await history().then(() => { if (workspaceVersion === version) $('history').value = id; }).catch(console.error);
       return;
     }
-    if (job.status === 'failed') { jobFailed(job.message); return; }
-    status(runningLabel(job.message));
-    polling = setTimeout(() => poll(id, version), 2000);
+    if (job.status === 'failed') { if(previewGLB)hideModelOutput();jobFailed(job.message); return; }
+    const early=job.model_ready && job.result;
+    if (early && partialJob!==id) {
+      partialJob=id;
+      $('result-nav').hidden=false;$('auto-fe').hidden=false;
+      dynamicsStatus('有限元计算中，已可查看三维和选择出图。');
+      showDrawing(early,id,diameter=>{
+        if (!isBusy && activeJob===id) submit('/api/rebuild-radial',{parent_job:id,outer_diameter_mm:diameter});
+      });
+    }
+    const glb=early?.files?.glb || job.preview?.glb;
+    if (glb && previewGLB!==glb) {
+      $('model-title').textContent=early?'三维视图':job.preview?.type==='assembly'?'装配预览 · 实体校验中':'轮廓预览 · 正在核对装配';
+      previewGLB=glb;
+      try {
+        await displayModel(glb, early?.structure_graph || {},null,early?.spec || job.preview?.spec,early?.machine);
+        if (workspaceVersion!==version) return;
+        displayReady=true;
+      } catch { displayReady=false; }
+    }
+    if (workspaceVersion!==version) return;
+    status(previewGLB && !partialJob ? (job.preview?.type==='assembly'?'校验装配与 STEP…':'核对装配…') : runningLabel(job.message));
+    polling = setTimeout(() => poll(id, version), partialJob===id?550:330);
   } catch (error) { if (workspaceVersion === version) jobFailed(error.message); }
 }
 async function submit(url, payload, version = ++workspaceVersion) {
@@ -463,8 +514,9 @@ function selectFile(file) {
   selectedFile = undefined;
   $('generate').hidden = true;
   const dxf = /\.dxf$/i.test(file.name);
-  if (file.size > 10 * 1024 * 1024 || (!dxf && file.type && !['image/png','image/jpeg'].includes(file.type))) {
-    status('请选择不超过 10 MB 的 PNG、JPG 或轴系 DXF。', 'failed'); return false;
+  if (file.size > 10 * 1024 * 1024 || (!dxf && !/^image\/(png|webp|jpeg|gif|bmp|tiff|svg\+xml)$/i.test(file.type) &&
+     !/\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i.test(file.name))) {
+    status('请选择不超过 10 MB 的图片、SVG 或轴系 DXF。', 'failed'); return false;
   }
   selectedFile = file;
   if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -515,7 +567,28 @@ function createMachine(family) {
 $('create-machine').addEventListener('click',()=>createMachine($('machine-family').value));
 $('create-civil-turbofan').addEventListener('click',()=>createMachine(civilTurbofan));
 $('apply-machine').addEventListener('click',()=>submitSketch());
-async function submitSketch() {
+async function uploadBytes(file) {
+  // SVG is rasterized in an isolated image document, never inserted into the page.
+  if (/\.svg$/i.test(file.name) || file.type==='image/svg+xml') {
+    const url=URL.createObjectURL(new Blob([file],{type:'image/svg+xml'}));
+    try {
+      const image=new Image();image.src=url;await image.decode();
+      const w=image.naturalWidth,h=image.naturalHeight;
+      if(!w||!h) throw Error('SVG 缺少有效图幅');
+      const canvas=document.createElement('canvas'),scale=2048/Math.max(w,h);
+      canvas.width=Math.max(16,Math.round(w*scale));canvas.height=Math.max(16,Math.round(h*scale));
+      const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,canvas.width,canvas.height);
+      c.drawImage(image,0,0,canvas.width,canvas.height);
+      return canvas.toDataURL('image/png').split(',')[1];
+    } finally {URL.revokeObjectURL(url);}
+  }
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();reader.onerror=()=>reject(new Error('无法读取草图文件。'));
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file);
+  });
+}
+$('refine-sketch').onclick=()=>submitSketch(true);
+async function submitSketch(detailed=false) {
   if (!selectedFile || isBusy) return;
   const file = selectedFile;
   const version = ++workspaceVersion;
@@ -523,13 +596,11 @@ async function submitSketch() {
   $('generate').hidden = true;
   busy(true); status('读取草图…');
   try {
-    const image_base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader(); reader.onerror = () => reject(new Error('无法读取草图文件。'));
-      reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.readAsDataURL(file);
-    });
+    const image_base64=await uploadBytes(file);
+    lastSelectedInput=file;
     const dxf=/\.dxf$/i.test(file.name);
     const family=$('machine-family').value;
-    await submit('/api/jobs', {image_base64, workflow:dxf?'shaft_dxf':'auto', ...(!dxf && family ? {family} : {})}, version);
+    await submit('/api/jobs', {image_base64, detailed, workflow:dxf?'shaft_dxf':'auto', ...(!dxf && family ? {family} : {})}, version);
   } catch (error) { if (workspaceVersion === version) jobFailed(error.message); }
 }
 $('shaft-calibrate').addEventListener('submit', event=>{
@@ -541,7 +612,7 @@ $('upgrade-rotor').onclick = () => {
 };
 window.addEventListener('paste', event=>{
   if (isBusy || event.target.closest?.('textarea,input,[contenteditable]')) return;
-  const file = [...(event.clipboardData?.files || [])].find(x=>['image/png','image/jpeg'].includes(x.type));
+  const file = [...(event.clipboardData?.files || [])].find(x=>x.type.startsWith('image/'));
   if(file && selectFile(file)) { event.preventDefault(); submitSketch(); }
 });
 $('sketch-form').addEventListener('submit', event => { event.preventDefault(); submitSketch(); });
@@ -609,12 +680,20 @@ async function initViewer() {
   let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1, axialViewSign=1;
   let responseOverlay, lastResponseFrame, rotor, isolated = false, jointFocus = false, largeAssembly = false;
   let playing = false, modelSpec;
+  playFault=on=>{
+    rotor?.playback(on);invalidate();
+    $('motion-play').textContent=on?'暂停':'三维回放';
+  };
   $('motion-play').addEventListener('playback', e=>{
+    if(faults.active) {
+      if(e.detail) faults.release();
+      else { $('motion-play').textContent=faults.playing?'暂停':'三维回放';return; }
+    }
     playing = e.detail;
     if (playing && axial.active) changeView('exterior');
     rotor?.playback(playing); invalidate();
   });
-  $('motion-play').onclick=()=> document.querySelector('.tv-play')?.click();
+  $('motion-play').onclick=()=> faults.active ? faults.toggle() : document.querySelector('.tv-play')?.click();
   let needsFrame = true;
   const invalidate = () => { needsFrame = true; };
   const axial = axialViewer(host,invalidate);
@@ -705,6 +784,7 @@ async function initViewer() {
   isolateJoint = names => {
     if (!root || (!isolated && !names.length)) return;
     if (axial.active) changeView('exterior');
+    faults.release();
     const visible = meshEntries.filter(e => e.names.some(n => names.includes(n)));
     isolated = names.length === 2 && visible.length === 2;
     for (const e of meshEntries) e.mesh.visible = !isolated || visible.includes(e);
@@ -738,6 +818,7 @@ async function initViewer() {
     $('cutaway').checked=false;
     if (preset==='section' || preset==='half') {
       if (!axial.active) {
+        faults.release();
         if (playing) document.querySelector('.tv-play')?.click();
         rotor?.playback(false); rotor?.reset();
         $('explode').value=0;
@@ -763,6 +844,7 @@ async function initViewer() {
   $('explode').oninput = () => {
     if (axial.active) changeView('exterior');
     invalidate();
+    faults.release();
     const amount = Number($('explode').value) / 100;
     rotor?.reset();
     for (const entry of meshEntries) entry.mesh.position.copy(entry.position).addScaledVector(entry.direction, amount * size * .7);
@@ -854,9 +936,15 @@ async function initViewer() {
       write(position, 0, selected);
       position.needsUpdate = true;
     }
-    const probeLabel = rotor ? ' · 转动 1/100 速' : '';
+    const probeLabel = frame.fault ? ' · '+frame.fault+' · 慢放' : rotor ? ' · 转动 1/100 速' : '';
     $('transient-view-caption').textContent = `计算轴线 ×${factor.toLocaleString('zh-CN')} · ${frame.time_s.toFixed(3)} s · ${Math.round(frame.rpm)} rpm${probeLabel}`;
     $('transient-view-legend').hidden = false;
+  };
+  setMotionModel=(dynamics,spec)=>{
+    rotor?.dispose();
+    rotor=rotorMotion(THREE,meshEntries,dynamics,spec);
+    if(lastResponseFrame && !axial.active)setTransientFrame(lastResponseFrame);
+    invalidate();
   };
   clearViewer = () => {
     axial.reset(); markPreset('exterior'); modelSpec=undefined;
@@ -874,6 +962,7 @@ async function initViewer() {
     const version = ++modelVersion; $('view-error').hidden = true;
     const gltf = await new GLTFLoader().loadAsync(url);
     if (version !== modelVersion) { disposeModel(gltf.scene); return; }
+    const prior=root ? {view, angle:$('section-angle').value, screen:host.classList.contains('axial-screen')} : null;
     axial.reset(); markPreset('exterior'); modelSpec=spec;
     scene.environmentIntensity = .75; renderer.toneMappingExposure = .82;
     if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
@@ -938,6 +1027,14 @@ async function initViewer() {
     $('empty-view').hidden = true; applyCutaway(); fit();
     highlightModel(selectedParts, true);
     if (lastResponseFrame) setTransientFrame(lastResponseFrame);
+    if (prior) {
+      if(prior.screen) $('section-screen').click();
+      if(prior.view!=='exterior') changeView(prior.view);
+      if(axial.active && Number(prior.angle)) {
+        $('section-angle').value=prior.angle;
+        $('section-angle').dispatchEvent(new Event('change'));
+      }
+    }
   };
   const resize = () => { const width = host.clientWidth, height = host.clientHeight; renderer.setSize(width,height); aspect = width/height; perspective.aspect = aspect; perspective.updateProjectionMatrix(); if (axial.active) axial.resize(); else fit(); };
   new ResizeObserver(resize).observe(host); resize();
@@ -968,13 +1065,20 @@ async function initViewer() {
 
 try { await initViewer(); }
 catch (error) { $('view-error').textContent = '三维预览无法启动：' + error.message + '。仍可生成和下载 CAD 文件。'; $('view-error').hidden = false; }
-await Promise.all([loadFamilies().catch(console.warn),checkModel(), history().catch(error => status(error.message, 'failed'))]);
+checkModel();
+await Promise.all([loadFamilies().catch(console.warn),history().catch(error => status(error.message, 'failed'))]);
 const requestedJob = new URLSearchParams(location.search).get('job');
 if (requestedJob && !isBusy && !activeJob && [...$('history').options].some(option => option.value === requestedJob)) {
   await loadJob(requestedJob);
   // Bookmarks target an existing model only. Opening the studio without a
   // job still starts with an empty viewport.
   const request = new URLSearchParams(location.search), type = request.get('view');
+  const preset = request.get('fault');
+  if ($('history').value===requestedJob && !$('fault-nav').hidden &&
+      ['unbalance','misalignment','support','rub'].includes(preset)) {
+    $('fault-kind').value=preset;
+    $('fault-nav').click();
+  }
   if ($('history').value===requestedJob && ['full','half'].includes(type) &&
       !$('viewport').classList.contains('is-empty')) {
     $(type==='full'?'view-section':'view-half').click();

@@ -13,6 +13,8 @@ import os
 import re
 import time
 from pathlib import Path
+from contextvars import ContextVar
+from contextlib import contextmanager
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener
@@ -34,7 +36,27 @@ def _endpoint(value):
     return value
 
 
+_JOB_WINDOW = ContextVar("sketch_window", default=None)
+
+
+@contextmanager
+def sketch_window(seconds):
+    """Keep decoded inputs and the model time budget local to one submission."""
+    token = _JOB_WINDOW.set({"expiry": time.monotonic()+seconds, "images": {}, "status": {}})
+    try:
+        yield
+    finally:
+        _JOB_WINDOW.reset(token)
+
+
 def _request(endpoint, route, payload, timeout=1200):
+    window = _JOB_WINDOW.get()
+    if window is not None:
+        timeout = min(timeout, window["expiry"] - time.monotonic())
+        if timeout <= 0:
+            raise TimeoutError("本次本地识别时间已用完。")
+        if route == "/api/chat":
+            payload = {**payload, "keep_alive":"3m"}
     request = Request(endpoint + route, data=json.dumps(payload, allow_nan=False).encode("utf-8"),
                       headers={"Content-Type": "application/json"}, method="POST")
     try:
@@ -48,7 +70,14 @@ def _request(endpoint, route, payload, timeout=1200):
 
 def vision_status(*, endpoint=None, model=DEFAULT_MODEL):
     endpoint = _endpoint(endpoint)
-    reply = _request(endpoint, "/api/show", {"model": model}, timeout=15)
+    window = _JOB_WINDOW.get()
+    key = endpoint, model
+    if window and key in window["status"]:
+        reply = window["status"][key]
+    else:
+        reply = _request(endpoint, "/api/show", {"model": model}, timeout=15)
+        if window:
+            window["status"][key] = reply
     capabilities = reply.get("capabilities", [])
     return {"model": model, "vision": "vision" in capabilities,
             "capabilities": capabilities, "details": reply.get("details", {}),
@@ -56,7 +85,21 @@ def vision_status(*, endpoint=None, model=DEFAULT_MODEL):
 
 
 def prepare_image(path, *, max_side=768):
-    """Verify PNG/JPEG, cap decoded size and remove metadata before model input."""
+    """Use a bounded per-job cache for repeated projections and model calls."""
+    window = _JOB_WINDOW.get()
+    if window is None:
+        return _encode_image(path, max_side)
+    path = Path(path).resolve()
+    stat = path.stat()
+    key = str(path), stat.st_size, stat.st_mtime_ns, max_side
+    if key not in window["images"]:
+        window["images"][key] = _encode_image(path, max_side)
+    data, meta = window["images"][key]
+    return data, copy.deepcopy(meta)
+
+
+def _encode_image(path, max_side):
+    """Cap decoded size and remove metadata before model input."""
     from PIL import Image, ImageOps
 
     path = Path(path).resolve()
@@ -81,7 +124,7 @@ def prepare_image(path, *, max_side=768):
             original_dimensions = list(image.size)
             image.thumbnail((max_side, max_side))
             buffer = io.BytesIO()
-            image.save(buffer, format="PNG", optimize=True)
+            image.save(buffer, format="PNG", compress_level=2)
             encoded = buffer.getvalue()
             dimensions = list(image.size)
     except (OSError, Image.DecompressionBombError) as error:
@@ -259,6 +302,9 @@ def generate_cad(image_path, prompt="", *, endpoint=None, model=DEFAULT_MODEL, s
 
 def build_sketch(image_path, prompt, out, *, progress=None, workflow="auto", **kwargs):
     """Choose a modelling tool from the real image, or use an explicit tool."""
+    if workflow == "auto" and kwargs.pop("interactive", False):
+        from .fast_sketch import interactive_sketch
+        return interactive_sketch(image_path, prompt, out, progress=progress, **kwargs)
     if workflow == "auto":
         from .axial_sketch import build_auto_sketch
         return build_auto_sketch(image_path, prompt, out, progress=progress, **kwargs)

@@ -140,11 +140,6 @@ def _solve(path, fan_radius, fan_blades, machine_family, ceiling, speed_basis):
     rate = PREVIEW_RATE_HZ * stride
     time_s = np.arange(round(DURATION_S * rate) + 1) / rate
     stages, rpm, omega, alpha, phase = speed_schedule(time_s, ceiling)
-    exciter_x = omega**2*np.cos(phase) + alpha*np.sin(phase)
-    exciter_y = omega**2*np.sin(phase) - alpha*np.cos(phase)
-    fx, fy = force_template.real, -force_template.imag
-    modal_x, modal_y = basis.T @ fx, basis.T @ fy
-
     pick = slice(None, None, stride)
     lowpass = signal.firwin(48*stride+1, .91/stride, window=("kaiser", 8.0))
     with np.load(path, allow_pickle=False) as model:
@@ -155,6 +150,10 @@ def _solve(path, fan_radius, fan_blades, machine_family, ceiling, speed_basis):
             path, nodes, parts, mass, stiffness, free, probes, loads, rate, stride,
             lowpass, speed_schedule, ceiling, DURATION_S)
     else:
+        exciter_x = omega**2*np.cos(phase) + alpha*np.sin(phase)
+        exciter_y = omega**2*np.sin(phase) - alpha*np.cos(phase)
+        fx, fy = force_template.real, -force_template.imag
+        modal_x, modal_y = basis.T @ fx, basis.T @ fy
         animation_modes = np.empty((len(time_s[pick]), len(natural)))
         high_q = np.zeros((len(time_s), 2*block))
         high_v = np.zeros_like(high_q)
@@ -271,7 +270,9 @@ def solve_transient(matrix_path, spec, *, probe_file=None, machine_family=None):
         tmp = probe_file.with_name(f".{probe_file.name}.{uuid4().hex}.tmp")
         try:
             with tmp.open("xb") as stream:
-                np.savez_compressed(stream, **archive)
+                # Float64 sensor samples are poorly compressible. Keep the
+                # same NPZ keys and dtypes but skip the interactive ZIP deflate.
+                np.savez(stream, **archive)
             tmp.replace(probe_file)
         finally:
             tmp.unlink(missing_ok=True)

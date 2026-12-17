@@ -103,7 +103,7 @@ def _knots(x, series, count=16, minimum=8):
     return sorted(selected)
 
 
-def _row_bands(ink, center, radius, outer, core, x0, x1, recipe):
+def _row_bands(ink, center, radius, outer, core, x0, x1, recipe, *, detect_rows=False):
     """Find opposing near-vertical blade edges, then pair them into axial rows.
 
     An isolated missing edge can be positioned by the measured row pitch; the
@@ -147,6 +147,11 @@ def _row_bands(ink, center, radius, outer, core, x0, x1, recipe):
                 cursor += 2
             else:
                 isolated.append(group[cursor]); cursor += 1
+        if detect_rows:
+            # Without a labelled count, demand an unbroken pair for every row.
+            if isolated or not pairs or (kind=="fan" and len(pairs)!=1) or len(pairs)>12:
+                return {},{},["Ambiguous blade-edge pairs"]
+            count=len(pairs)
         method = "paired-opposing-blade-edges"
         centers = pairs
         if len(pairs) == count - 1 and count >= 3 and len(isolated) == 1 and len(pairs) >= 2:
@@ -165,7 +170,7 @@ def _row_bands(ink, center, radius, outer, core, x0, x1, recipe):
     return bands, evidence, warnings
 
 
-def extract_axial_profile(image_path, recipe, *, axis_hint=None):
+def extract_axial_profile(image_path, recipe, *, axis_hint=None, detect_rows=False):
     """Measure a horizontal, bilaterally drawn casing and internal flow path.
 
     ``axis_hint`` may explicitly provide ``center_y``, ``start_x``, ``end_x`` in
@@ -222,7 +227,12 @@ def extract_axial_profile(image_path, recipe, *, axis_hint=None):
     core_limit = np.minimum(.65 * rmax, outer - .15 * rmax)
     core = np.where(symmetric & (radial[:, None] < core_limit[None, :])
                     & (radial[:, None] > .10 * rmax), radial[:, None], 0).max(axis=0).astype(float)
-    bands, row_evidence, warnings = _row_bands(ink, center, rmax, outer, core, x0, x1, recipe)
+    bands, row_evidence, warnings = _row_bands(ink, center, rmax, outer, core, x0, x1, recipe,
+                                               detect_rows=detect_rows)
+    if detect_rows:
+        if set(bands)!={"fan","compressor","turbine"}:
+            raise ValueError("No complete, paired axial row sequence.")
+        recipe={**recipe, "compressor_stages":len(bands["compressor"]), "turbine_stages":len(bands["turbine"])}
     # The front fan's upright edges are not a core casing. Begin the core behind
     # that measured band; absent fan evidence leaves the core explicitly absent.
     core_start = x0

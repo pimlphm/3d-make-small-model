@@ -1,0 +1,35 @@
+#fault-nav {color:#235548;font-weight:600}
+#fault-nav[aria-expanded=true],#fault-nav:hover {background:#e0eeea}
+#fault-panel {margin:12px 0 16px;border:1px solid #d9e1e2;border-radius:8px;padding:18px;background:white;color:#243847;font-size:13px}
+#fault-panel h3 {font-size:16px;margin:0 auto 0 0}
+.fault-head,.fault-controls,.fault-motion {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.fault-controls {margin:16px 0 10px;}
+.fault-controls label {display:flex;align-items:center;gap:6px}
+.fault-controls select,.fault-controls input[type=number] {border:1px solid #cdd9df;padding:6px;border-radius:5px;background:white;min-height:32px;color:inherit}
+#fault-panel input {accent-color:#26584f}
+#fault-degree {width:35px}
+#fault-level {width:clamp(90px,9vw,155px)}
+#fault-rpm {width:91px}
+#fault-inject,#fault-play {color:#fff;background:#24564a;border-color:#24564a}
+.fault-key {font-size:12px;color:#4e8498}
+.fault-key:before {content:"";display:inline-block;width:19px;border-top:2px dashed;margin:0 5px 4px 0}
+.fault-key.injected {color:#b54f23}
+.fault-key.injected:before {border-top-style:solid}
+#fault-panel p,#fault-panel details {font-size:12px;color:#586a74;line-height:1.65;margin:8px 0 0}
+.fault-values,.fault-charts {display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr));margin:14px 0}
+.fault-values div {padding:10px 12px;border-radius:5px;background:#f2f6f7}
+.fault-values small,.fault-values span {display:block}
+.fault-values small {font-size:12px;color:#4b5d67}
+.fault-values span {font:600 16px/1.7 'Segoe UI',sans-serif;color:#426d81;font-variant-numeric:tabular-nums}
+.fault-values b {color:#a9471e}
+.fault-charts {grid-template-columns:repeat(3,minmax(0,1fr))}
+.fault-charts figure {margin:0;min-width:0;border:1px solid #e1e7e9;border-radius:6px;padding:10px 6px 4px}
+.fault-charts figcaption {font-size:12px;font-weight:600;padding:0 6px}
+.fault-charts svg {display:block;width:100%}
+.fault-charts text {font:10px 'Segoe UI',sans-serif;fill:#617280}
+#fault-frame {flex:1;min-width:100px}
+#fault-time {min-width:74px;font-variant-numeric:tabular-nums}
+#refine-sketch {margin-top:8px;width:100%}
+#fault-panel summary {cursor:pointer}
+@media(max-width:1030px){.fault-values{grid-template-columns:repeat(2,1fr)}.fault-charts{grid-template-columns:repeat(auto-fit,minmax(235px,1fr))}}
+@media(max-width:580px){#fault-panel{padding:10px}.fault-values{gap:5px}.fault-values div{padding:6px}.fault-values span{font-size:13px}.fault-head{gap:5px}.fault-head h3{width:100%}}

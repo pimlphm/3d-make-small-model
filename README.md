@@ -2,7 +2,11 @@
 
 从草图、轴系 DXF 或机型库生成三维装配和可编辑二维工程图。工作台自动建立轴系有限元模型，提供临界转速、非平衡响应和升降速回放。结果用于概念设计与方案核对，不能直接用于投产或确定安全转速。
 
-**[下载 v0.7.1 与剖视样图](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.1)** · [v0.7.0 单件图册](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.0) · [机型、工程图与计算说明](docs/rotating-machinery.md) · [导入示例](examples/rotors)
+**[下载 v0.8.0 与故障、草图示例](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.8.0)** · [v0.7.1 剖视样图](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.1) · [v0.7.0 单件图册](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.0) · [机型、工程图与计算说明](docs/rotating-machinery.md) · [导入示例](examples/rotors)
+
+**[草图补形、选择出图与故障模拟](docs/interactive.md)**　导入草图先看三维。按图号、名称或总成查找零件，勾选后按需下载 DXF 与 SVG。具备轴系梁模型的装配可以进行转子不平衡、联轴器不对中、支承退化和局部碰摩的健康对照与慢放。
+
+![双转子涡扇的稳速故障模拟](docs/ct10-faults.png)
 
 **[沿轴线剖视与局部放大](docs/drafting.md#沿轴线剖视与局部放大)**　选“全剖”或“半剖”，用滚轮、双击或框选放大。可直接定位样机的前轴承、机匣螺栓、级间封严和燃油喷嘴。在二维总装图中选择“按三维剖切重绘”，即可生成同一根轴、同一角度的可编辑 DXF。
 

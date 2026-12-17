@@ -10,7 +10,7 @@ function element(tag, text, className) {
   return node;
 }
 
-export function drawingCatalog(host, select) {
+export function drawingCatalog(host, select, selectionChanged) {
   const find = id => host.querySelector('#'+id);
   const query = find('drawing-search'), module = find('drawing-module'), family = find('drawing-family');
   const summary = find('drawing-catalog-summary'), result = find('drawing-catalog-result');
@@ -18,7 +18,43 @@ export function drawingCatalog(host, select) {
   const previous = find('drawing-page-prev'), next = find('drawing-page-next');
   const filters = find('drawing-filters'), pages = find('drawing-pages');
   const reset = find('drawing-filter-reset');
+  const checkModule = find('drawing-check-module'), clearSelection = find('drawing-check-clear');
+  const checkCount = find('drawing-checked-count');
   let entries = [], shown = [], page = 0, selected = '';
+  const checked = new Set();
+
+  function selectedNodes() {
+    return entries.filter(item=>checked.has(item.name)).sort((a,b)=>a.position-b.position).map(item=>item.name);
+  }
+
+  function syncChecks() {
+    const members = module.value ? entries.filter(item=>item.module===module.value) : [];
+    checkModule.hidden = !members.length;
+    if (members.length) {
+      const all = members.every(item=>checked.has(item.name));
+      checkModule.textContent = (all ? '取消本总成勾选' : '勾选本总成')+'（'+number.format(members.length)+'）';
+    }
+    checkCount.textContent = '已勾选 '+number.format(checked.size)+' 件';
+    clearSelection.disabled = !checked.size;
+    for (const item of rows.querySelectorAll('.drawing-catalog-check')) item.checked = checked.has(item.dataset.node);
+  }
+
+  function changed() {
+    syncChecks();
+    selectionChanged(checked.size);
+  }
+
+  checkModule.onclick = () => {
+    if (!module.value) return;
+    const members = entries.filter(item=>item.module===module.value);
+    const all = members.every(item=>checked.has(item.name));
+    for (const item of members) {
+      if (all) checked.delete(item.name);
+      else checked.add(item.name);
+    }
+    changed();
+  };
+  clearSelection.onclick = () => { checked.clear(); changed(); };
 
   function options(control, values, title) {
     const old = control.value;
@@ -52,19 +88,29 @@ export function drawingCatalog(host, select) {
         lastModule = item.module;
         lastGroup = item.group;
       }
-      const row = element('li');
+      const row = element('li', undefined, 'drawing-catalog-row');
+      const check = element('input', undefined, 'drawing-catalog-check');
+      check.type = 'checkbox';
+      check.dataset.node = item.name;
+      check.setAttribute('aria-label', '勾选 '+item.code+' '+item.title);
+      check.onchange = () => {
+        if (check.checked) checked.add(item.name);
+        else checked.delete(item.name);
+        changed();
+      };
       const button = element('button', undefined, 'drawing-catalog-item');
       button.type = 'button';
       button.dataset.node = item.name;
       button.setAttribute('aria-current', String(item.name === selected));
-      button.append(element('span', item.serial, 'drawing-catalog-serial'));
+      button.title = '生成并查看 '+item.code;
+      button.append(element('span', item.code, 'drawing-catalog-serial'));
       const name = element('span', undefined, 'drawing-catalog-name');
       name.append(element('strong', item.title));
       if (item.title !== item.name) name.append(element('small', item.name));
       button.append(name);
       button.append(element('span', item.partNo, 'drawing-catalog-part-no'));
       button.onclick = () => select(item.name);
-      row.append(button);
+      row.append(check,button);
       rows.append(row);
     }
     const start = page * pageSize + 1, end = Math.min((page+1)*pageSize, shown.length);
@@ -72,6 +118,7 @@ export function drawingCatalog(host, select) {
     pages.hidden = !shown.length;
     previous.disabled = page === 0;
     next.disabled = end >= shown.length;
+    syncChecks();
   }
 
   function filter() {
@@ -91,24 +138,23 @@ export function drawingCatalog(host, select) {
   previous.onclick = () => { page--; render(); rows.scrollTop = 0; };
   next.onclick = () => { page++; render(); rows.scrollTop = 0; };
 
-  function load(parts, metadata, code) {
-    const labels = new Map(metadata.map(item => [item.group ?? item.id, item]));
+  function load(parts) {
     const titles = new Map();
     for (const item of parts) {
       const group = item.group || item.name;
       if (item.title && !titles.has(group)) titles.set(group, item.title);
     }
-    const designCode = String(code || '').replace(/-P\d+.*$/, '') + '-';
+    checked.clear();
     entries = parts.map((item, index) => {
       const group = item.group || item.name;
-      const info = labels.get(group) || {};
-      const module = String(item.module || info.module || '');
-      const partNo = String(item.part_no || info.part_no || '');
-      const familyLabel = info.label || titles.get(group) || group.replaceAll('_', ' ');
+      const module = String(item.module || '');
+      const partNo = String(item.part_no || '');
+      const familyLabel = titles.get(group) || group.replaceAll('_', ' ');
       const title = item.title || familyLabel;
       const serial = 'P'+String(index+1).padStart(4,'0');
-      const search = normalize([serial, designCode+serial, item.name, group, familyLabel, title, module, partNo].join(' '));
-      return {name:item.name, group, module, partNo, familyLabel, title, serial, search, position:index};
+      const code = item.code || serial;
+      const search = normalize([serial, code, item.name, group, familyLabel, title, module, partNo].join(' '));
+      return {name:item.name, group, module, partNo, familyLabel, title, serial, code, search, position:index};
     });
     entries.sort((a,b) => order.compare(a.module,b.module) || order.compare(a.group,b.group) ||
       a.position - b.position);
@@ -126,6 +172,7 @@ export function drawingCatalog(host, select) {
       `${number.format(new Set(entries.map(item=>item.group)).size)} 个零件族`,
       `${number.format(entries.length)} 件`].filter(Boolean).join(' · ');
     filters.hidden = false;
+    find('drawing-batch-actions').hidden = false;
     filter();
     return new Map(entries.map(item => [item.name,item]));
   }
@@ -137,5 +184,5 @@ export function drawingCatalog(host, select) {
     }
   }
 
-  return {load, setSelection};
+  return {load, setSelection, selectedNodes};
 }

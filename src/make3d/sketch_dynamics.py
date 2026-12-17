@@ -27,8 +27,19 @@ def _modes(mass, stiffness, free, rigid_count):
     else:
         # A small negative shift avoids factorizing the rigid-body nullspace.
         frequency_scale = float(k.diagonal().max() / mass_diag.max())
+        shift = -frequency_scale*1e-5
+        # The shifted symmetric graph admits minimum-degree reordering.
+        # Reuse one sparse factorization for every inverse iteration.
+        solve = {}
+        if rigid_count == 6:
+            try:
+                factor = sparse_linalg.splu((k-shift*m).tocsc(), permc_spec="MMD_AT_PLUS_A",
+                                            options={"SymmetricMode": True})
+                solve["OPinv"] = sparse_linalg.LinearOperator(k.shape, factor.solve, dtype=k.dtype)
+            except (RuntimeError, ValueError):
+                pass  # Retain ARPACK's default factorization as fallback.
         eigenvalues, eigenvectors = sparse_linalg.eigsh(
-            k, k=lower_count, M=m, sigma=-frequency_scale*1e-5, which="LM", tol=1e-9,
+            k, k=lower_count, M=m, sigma=shift, which="LM", tol=1e-9, **solve,
             v0=np.random.default_rng(0).standard_normal(m.shape[0]))
     indices = np.argsort(eigenvalues)
     eigenvalues, eigenvectors = eigenvalues[indices], eigenvectors[:, indices]
@@ -49,11 +60,20 @@ def _modes(mass, stiffness, free, rigid_count):
 
 def _assemble(connectivity, mass, stiffness, nodes, dofs_per_node):
     dofs = (connectivity[:, :, None]*dofs_per_node + np.arange(dofs_per_node)).reshape(len(connectivity), -1)
-    rows = np.broadcast_to(dofs[:, :, None], (len(dofs), dofs.shape[1], dofs.shape[1])).ravel()
-    columns = np.broadcast_to(dofs[:, None, :], (len(dofs), dofs.shape[1], dofs.shape[1])).ravel()
     shape = (len(nodes)*dofs_per_node,)*2
-    return tuple(sparse.csr_matrix((np.broadcast_to(element, (len(dofs), *element.shape)).ravel(),
-                                    (rows, columns)), shape=shape) for element in (mass, stiffness))
+    if shape[0] < 2**31:
+        dofs = dofs.astype(np.int32)
+
+    def assemble(element):
+        # Consistent Hex8 mass has no coupling between x, y and z.
+        # Skip structural zeros before expanding the element stencil.
+        i, j = np.nonzero(element)
+        rows, columns = dofs[:, i].ravel(), dofs[:, j].ravel()
+        values = np.tile(element[i, j], len(dofs))
+        matrix = sparse.csr_matrix((values, (rows, columns)), shape=shape)
+        matrix.eliminate_zeros()
+        return matrix
+    return assemble(mass), assemble(stiffness)
 
 
 def _shaft(shaft, intervals, layout=None):
@@ -141,6 +161,47 @@ def _hex_matrices(cell_m):
     return mass, stiffness
 
 
+def _z_prism(shape, origin, extents):
+    """Certify a constant XY section from exact STEP faces, including bores.
+
+    Every wall must be parallel to Z and every cap at a bounding end.
+    A blind hole, step, draft, fillet or unrecognised surface falls back
+    to independent classification of all voxel centres.
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+
+    bottom, top = origin[2], origin[2]+extents[2]
+    ends = set()
+    try:
+        for face in shape.Faces():
+            surface = BRepAdaptor_Surface(face.wrapped)
+            kind = surface.GetType()
+            if kind == GeomAbs_Cylinder:
+                direction = surface.Cylinder().Axis().Direction()
+                if math.hypot(direction.X(), direction.Y()) > 1e-12:
+                    return False
+            elif kind == GeomAbs_Plane:
+                plane = surface.Plane()
+                normal = plane.Axis().Direction()
+                if abs(normal.Z()) <= 1e-12:
+                    continue
+                if math.hypot(normal.X(), normal.Y()) > 1e-12:
+                    return False
+                z = plane.Location().Z()
+                if abs(z-bottom) <= 1e-8:
+                    ends.add(0)
+                elif abs(z-top) <= 1e-8:
+                    ends.add(1)
+                else:
+                    return False
+            else:
+                return False
+    except (AttributeError, ValueError, RuntimeError):
+        return False
+    return len(ends) == 2
+
+
 def _solid_mesh(shape, divisions):
     from OCP.BRepClass3d import BRepClass3d_SolidClassifier
     from OCP.TopAbs import TopAbs_IN
@@ -155,15 +216,23 @@ def _solid_mesh(shape, divisions):
     cell_mm = extents / counts
     indices = np.indices(tuple(counts)).reshape(3, -1).T
     classifier = BRepClass3d_SolidClassifier(shape.wrapped)
-    occupied = np.empty(len(indices), dtype=bool)
-    for index, point in enumerate(origin + (indices+.5)*cell_mm):
+    layers = int(counts[2]) if _z_prism(shape, origin, extents) else 1
+    sample = indices[::layers]
+    occupied = np.empty(len(sample), dtype=bool)
+    for index, point in enumerate(origin + (sample+.5)*cell_mm):
         classifier.Perform(gp_Pnt(*point), 1e-8)
         occupied[index] = classifier.State() == TopAbs_IN
+    if layers > 1:
+        occupied = np.repeat(occupied, layers)
     _, count = ndimage.label(occupied.reshape(tuple(counts)))
     if count != 1:
         return None
     corners = indices[occupied, None, :] + HEX_CORNERS
-    grid_points, connectivity = np.unique(corners.reshape(-1, 3), axis=0, return_inverse=True)
+    grid_shape = tuple(counts+1)
+    # C-order linear grid IDs preserve the previous lexicographic ordering.
+    flat = np.ravel_multi_index(corners.reshape(-1, 3).T, grid_shape)
+    used, connectivity = np.unique(flat, return_inverse=True)
+    grid_points = np.column_stack(np.unravel_index(used, grid_shape))
     nodes_m = (origin + grid_points*cell_mm)/1000
     volume_mm3 = float(shape.Volume())
     voxel_volume_mm3 = float(occupied.sum()*np.prod(cell_mm))
@@ -240,7 +309,7 @@ def _hash_file(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def build_sketch_dynamics(receipt, output, *, job_folder=None):
+def build_sketch_dynamics(receipt, output, *, job_folder=None, defer_runs=False):
     """Build M/K, DOF map and lowest elastic modes, with no interactive inputs."""
     step = Path(receipt["files"]["step"])
     specification = receipt.get("spec") or {}
@@ -323,8 +392,11 @@ def build_sketch_dynamics(receipt, output, *, job_folder=None):
         audit["source_step_sha256"] = report["source_step_sha256"]
         (output/"rotor-parts.json").write_text(json.dumps(audit, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         report["rotor_parts"] = {key:value for key,value in audit.items() if key != "solids"}
-        from .automatic_runs import run_analyses
-        report["analyses"] = run_analyses(receipt, model_path, output)
+        if defer_runs:
+            report["analyses"] = {name: {"status":"pending"} for name in ("studies","runup","transient")}
+        else:
+            from .automatic_runs import run_analyses
+            report["analyses"] = run_analyses(receipt, model_path, output)
     if job_folder:
         upload = job_folder/"uploaded-sketch"
         if not upload.exists() and (job_folder/"source.dxf").is_file():
@@ -343,7 +415,9 @@ def main():
     receipt_path, output = map(Path, sys.argv[1:])
     try:
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        build_sketch_dynamics(receipt, output, job_folder=receipt_path.parent)
+        import os
+        build_sketch_dynamics(receipt, output, job_folder=receipt_path.parent,
+                              defer_runs=os.environ.get("MAKE3D_DEFER_RUNS")=="1")
     except Exception as error:
         message = str(error) if isinstance(error, ValueError) else "有限元网格生成或模态求解失败，请查看本地计算记录。"
         (output/"dynamic-error.json").write_text(json.dumps({"message": message}, ensure_ascii=False), encoding="utf-8")

@@ -127,7 +127,7 @@ def test_failed_generation_keeps_failure_and_image_evidence(tmp_path):
 
 
 def test_generation_schema_bounds_profiles_without_mutating_cad_editor_limits():
-    from make3d.cad import CAD_SCHEMA
+    from make3d.cad import CAD_SCHEMA, MAX_PARTS
     original = json.dumps(CAD_SCHEMA, sort_keys=True)
     schema = _schema()["properties"]["cad"]
     assert schema["properties"]["parts"]["maxItems"] == 24
@@ -138,7 +138,7 @@ def test_generation_schema_bounds_profiles_without_mutating_cad_editor_limits():
             if name in {"profile", "polygon"}:
                 assert value["maxItems"] == 8
     assert json.dumps(CAD_SCHEMA, sort_keys=True) == original
-    assert CAD_SCHEMA["properties"]["parts"]["maxItems"] == 96
+    assert CAD_SCHEMA["properties"]["parts"]["maxItems"] == MAX_PARTS == 128
 
 
 def test_truncated_response_does_not_exhaust_repair_context(tmp_path):

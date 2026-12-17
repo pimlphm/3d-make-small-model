@@ -4,12 +4,13 @@ import { drawingZoomMarkup, mountDrawingZoom } from './drawing-zoom.js';
 const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat('zh-CN');
 let generation = 0;
-let catalogRequest;
+let catalogRequest, drawingJob;
 
 export function closeDrawing() {
   ++generation;
   catalogRequest?.abort();
   catalogRequest = undefined;
+  drawingJob = undefined;
   $('drawing-panel').ondrawingclose?.();
   $('drawing-panel').ondrawingclose = null;
   $('drawing-panel').hidden = $('drawing-nav').hidden = true;
@@ -20,13 +21,15 @@ export function closeDrawing() {
 }
 
 export function showDrawing(result, job, rescale) {
+  if (drawingJob === job && !$('drawing-panel').hidden) return;
   closeDrawing();
   if (!result.files?.glb || !result.files.bom || !result.files.step || !result.spec) return;
+  drawingJob = job;
   const panel = $('drawing-panel');
   panel.hidden = $('drawing-nav').hidden = false;
   if ($('drawing-catalog-nav')) $('drawing-catalog-nav').hidden = false;
   panel.innerHTML = '<div class="drawing-bar"><h3>工程图</h3>' +
-    '<button id="drawing-assembly" type="button">总装图</button>' +
+    '<button id="drawing-assembly" type="button" disabled>生成总装图</button>' +
     '<select aria-label="图纸范围" id="drawing-part" hidden><option value="">总装图</option></select>' +
     '<select id="drawing-view" aria-label="工程图视图"><option value="">三视图</option><option value="full">轴向全剖</option>' +
     '<option value="half">轴向半剖</option><option value="section">轴向断面</option></select>' +
@@ -40,6 +43,11 @@ export function showDrawing(result, job, rescale) {
     '<div id="drawing-filters" hidden><label>搜索零件<input id="drawing-search" type="search" placeholder="名称、设计号或实例序号" autocomplete="off"></label>' +
     '<label>总成<select id="drawing-module"></select></label><label>零件族<select id="drawing-family"></select></label>' +
     '<button type="button" id="drawing-filter-reset">清除筛选</button></div>' +
+    '<div id="drawing-batch-actions" hidden><span id="drawing-checked-count" aria-live="polite">已勾选 0 件</span>' +
+    '<button type="button" id="drawing-check-module" hidden>勾选本总成</button><button type="button" id="drawing-check-clear" disabled>清空勾选</button>' +
+    '<button type="button" id="drawing-selected-export" disabled>生成并下载所选三视图</button>' +
+    '<a id="drawing-selected-download" hidden>再次下载所选 ZIP</a></div>' +
+    '<p id="drawing-selected-progress" role="status"></p>' +
     '<p id="drawing-catalog-result" role="status"></p><ul id="drawing-catalog-rows" aria-label="部件实例"></ul>' +
     '<div id="drawing-pages" hidden><button type="button" id="drawing-page-prev">上一页</button>' +
     '<span id="drawing-page-range" aria-live="polite"></span><button type="button" id="drawing-page-next">下一页</button></div></section>' +
@@ -77,12 +85,20 @@ export function showDrawing(result, job, rescale) {
     quality.close(); zoom.destroy(); viewerObserver.disconnect(); viewerEvents.abort();
   };
   const pack = $('drawing-pack'), archive = $('drawing-archive'), progress = $('drawing-export');
+  const exportSelected = $('drawing-selected-export'), downloadSelected = $('drawing-selected-download');
+  const selectedProgress = $('drawing-selected-progress');
   const assembly = $('drawing-assembly'), selection = $('drawing-selection');
   const catalogHost = $('drawing-catalog');
-  const catalog = drawingCatalog(catalogHost, name => chooseSheet(name, view.value));
+  const catalog = drawingCatalog(catalogHost, name => chooseSheet(name, view.value), count => {
+    exportSelected.disabled = !count || selectionPending;
+    if (!selectionPending) {
+      downloadSelected.hidden = true;
+      selectedProgress.textContent = '';
+    }
+  });
   let defaults = null, active = null, count = 0, currentSheet;
-  let instances = new Map(), firstNode, waitingForCatalog, drawingPending = false;
-  const firstSheet = result.drawing?.drafting ? result.drawing : null;
+  let instances = new Map(), waitingForCatalog, drawingPending = false, selectionPending = false;
+  msg.textContent = '点击图号生成单件图，或勾选后批量下载。';
   pack.onclick = async () => {
     if (quality.dirty()) {progress.textContent = '请先保存当前检验记录';return;}
     pack.disabled = archive.hidden = true;
@@ -107,6 +123,40 @@ export function showDrawing(result, job, rescale) {
     } catch (e) {progress.textContent = e.message;}
     finally {pack.disabled = false;}
   };
+  exportSelected.onclick = async () => {
+    const nodes = catalog.selectedNodes();
+    if (!nodes.length || selectionPending) return;
+    if (quality.dirty()) {
+      selectedProgress.textContent = '请先保存当前检验记录。';
+      return;
+    }
+    selectionPending = exportSelected.disabled = downloadSelected.hidden = true;
+    selectedProgress.textContent = '正在生成所选 '+number.format(nodes.length)+' 张三视图…';
+    try {
+      let data = await post('/api/drawing-selection',{job,start:true,nodes});
+      while (exportSelected.isConnected) {
+        if (data.status === 'failed') throw Error(data.error);
+        if (data.status === 'complete') {
+          downloadSelected.href = data.href;
+          downloadSelected.download = 'selected-drawings.zip';
+          const current = catalog.selectedNodes();
+          downloadSelected.hidden = current.length !== nodes.length || current.some((name,i)=>name !== nodes[i]);
+          selectedProgress.textContent = '已生成 '+number.format(data.total)+' 张所选三视图，ZIP 内含 DXF 和 SVG。';
+          downloadSelected.click();
+          break;
+        }
+        selectedProgress.textContent = '正在生成所选三视图　'+number.format(data.done)+' / '+number.format(data.total);
+        await new Promise(resolve=>setTimeout(resolve,500));
+        if (!exportSelected.isConnected) return;
+        data = await post('/api/drawing-selection',{job,batch:data.batch});
+      }
+    } catch (error) {
+      selectedProgress.textContent = error.message;
+    } finally {
+      selectionPending = false;
+      exportSelected.disabled = !catalog.selectedNodes().length;
+    }
+  };
   const modified = () => {archive.hidden = true; progress.textContent = '';};
   panel.oninspectionchange = modified;
   panel.onpartdrawing = name => {
@@ -116,7 +166,7 @@ export function showDrawing(result, job, rescale) {
   };
 
   function option(item) {
-    const caption = item.serial+'  '+item.title+' · '+item.name;
+    const caption = item.code+'  '+item.title+' · '+item.name;
     const choice = new Option(caption, item.name);
     choice.title = item.name;
     return choice;
@@ -128,8 +178,8 @@ export function showDrawing(result, job, rescale) {
     part.value = name;
     catalog.setSelection(name);
     selection.hidden = !item;
-    if (item) selection.textContent = item.serial+' · '+item.title;
-    assembly.textContent = name ? '返回总装' : '总装图';
+    if (item) selection.textContent = item.code+' · '+item.title;
+    assembly.textContent = name ? '查看总装图' : '生成总装图';
     updateRedraw();
   }
 
@@ -155,16 +205,15 @@ export function showDrawing(result, job, rescale) {
     const summary = catalogHost.querySelector('#drawing-catalog-summary');
     summary.textContent = '正在读取部件清单…';
     try {
-      const response = await fetch(result.files.bom, {signal:request.signal});
-      if (!response.ok) throw Error('部件清单读取失败（'+response.status+'）');
+      const response = await fetch('/api/drawing-inventory', {method:'POST',signal:request.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({job})});
       const bom = await response.json();
+      if (!response.ok) throw Error(bom.error || '部件清单读取失败');
       if (request.signal.aborted || !catalogHost.isConnected) return;
       if (!Array.isArray(bom.parts) || !bom.parts.length) throw Error('部件清单为空');
-      const metadata = [...(result.machine?.components || []), ...(firstSheet?.parts || [])];
-      instances = catalog.load(bom.parts, metadata, firstSheet?.code);
-      firstNode = bom.parts[0].name;
+      instances = catalog.load(bom.parts);
       count = instances.size;
-      pack.disabled = false;
+      assembly.disabled = pack.disabled = false;
       pack.textContent = '全机图册（'+number.format(count)+'）';
       // Retain the familiar selector for small models. Large models use the paged directory.
       if (count <= 120) {
@@ -172,15 +221,11 @@ export function showDrawing(result, job, rescale) {
         part.replaceChildren(new Option('总装图',''), ...bom.parts.map(item=>option(instances.get(item.name))));
       }
       updateSelection(active?.node || '');
-      if (active && !drawingPending) $('drawing-qc').disabled = false;
+      if (active?.node && !drawingPending) $('drawing-qc').disabled = false;
       if (waitingForCatalog) {
         const name = waitingForCatalog;
         waitingForCatalog = undefined;
         if (instances.has(name)) {panel.onpartdrawing(name); return;}
-      }
-      if (!firstSheet && !active && !drawingPending) {
-        if (count <= 300) refresh();
-        else msg.textContent = '请选择部件实例，或打开总装图。';
       }
     } catch (error) {
       if (request.signal.aborted || !catalogHost.isConnected) return;
@@ -190,7 +235,6 @@ export function showDrawing(result, job, rescale) {
       retry.textContent = '重新读取';
       retry.onclick = loadCatalog;
       summary.append(retry);
-      if (!firstSheet && !active && !drawingPending) refresh();
     }
   }
 
@@ -270,7 +314,7 @@ export function showDrawing(result, job, rescale) {
       review.querySelector('a').href = data.review_url;
       review.querySelector('a').download = data.code+'-review.json';
       $('drawing-print').hidden = false;
-      $('drawing-qc').disabled = !count;
+      $('drawing-qc').disabled = !node;
       if(options) modified();
       fill(data.options);
       link.href = data.dxf;
@@ -295,17 +339,18 @@ export function showDrawing(result, job, rescale) {
       if (current === generation) drawingPending = false;
     }
   }
-  part.onchange = view.onchange = () => chooseSheet(part.value, view.value);
+  part.onchange = () => chooseSheet(part.value, view.value);
+  view.onchange = () => {
+    updateRedraw();
+    if (active && !drawingPending) chooseSheet(part.value,view.value);
+  };
   redraw.onclick = () => {if (!drawingPending && quality.canLeave()) refresh();};
   assembly.onclick = async () => {
     if ((part.value || !currentSheet || active?.view !== view.value) && !await chooseSheet('',view.value)) return;
     $('restore-assembly')?.click();
   };
   $('drawing-qc').onclick = async () => {
-    if (!quality.canLeave()) return;
-    if (!part.value) {
-      if (!firstNode || !await chooseSheet(firstNode,view.value)) return;
-    }
+    if (!active?.node || !quality.canLeave()) return;
     quality.toggle(active.inspectionRequest);
   };
   $('drawing-print').onclick = () => {
@@ -336,6 +381,5 @@ export function showDrawing(result, job, rescale) {
     }
     refresh(null,fields);
   };
-  if (firstSheet) refresh(firstSheet);
   loadCatalog();
 }
