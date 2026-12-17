@@ -1,0 +1,36 @@
+.viewport { container-type: inline-size; }
+.viewport .view-presets { right: 72px; pointer-events: none; }
+.view-presets > * { pointer-events: auto; }
+.viewport #axial-ink, .axial-tools, .viewport.is-empty #section-screen { display: none; }
+.viewport.axial-active #axial-ink { display: block; position: absolute; inset: 0; z-index: 1; touch-action: none; cursor: grab; }
+#axial-ink:active { cursor: grabbing; }
+#axial-ink.boxing, #axial-ink.measuring { cursor: crosshair; }
+.axial-active .axial-tools {
+  display: flex; position: absolute; bottom: 10px; left: 10px; z-index: 2; gap: 4px;
+  align-items: center; max-width: calc(100% - 110px); flex-wrap: wrap;
+}
+#section-screen, .axial-tools :is(select,button,label) {
+  font-size: 12px; min-height: 30px; padding: 4px 7px; border-radius: 4px;
+  background: #fff; border: 1px solid #cdd5d9; color: #334349; cursor:pointer;
+}
+#section-screen { position: absolute; z-index: 3; top: 10px; right: 10px; }
+.axial-tools label { display: inline-flex; align-items: center; }
+#section-angle { width: 42px; background: none; padding: 0; border: none; font: inherit; text-align: right; -moz-appearance: textfield; }
+#section-angle::-webkit-inner-spin-button { -webkit-appearance: none; }
+#section-zoom { min-width: 49px; font-variant-numeric: tabular-nums; }
+.axial-tools button:hover, #section-screen:hover { background: #edf6f4; }
+#section-box[aria-pressed=true], #section-measure[aria-pressed=true] { background: var(--accent); color: white; }
+#section-part {
+  pointer-events:none; position:absolute; top: 12px; right: 76px; z-index:2; padding: 5px 8px;
+  font: 12px/1.4 Consolas, monospace; background:#fffef2ec; color:#29495b; border-radius:4px;
+}
+.viewport.axial-screen { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 1000; border-radius:0; }
+body:has(.axial-screen) { overflow:hidden; }
+@container (max-width: 640px) {
+  #section-part { display:none; }
+  .axial-active .axial-tools, .viewport .view-presets { gap: 2px; left: 4px; }
+  .axial-tools :is(select,button,label), .view-presets button, .view-more summary { padding: 4px; }
+  #section-angle { width: 32px; }
+  #section-zoom { min-width:40px; }
+  #section-screen { right: 4px; }
+}

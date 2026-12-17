@@ -11,6 +11,26 @@ TITLE = (230, 10, 410, 66)
 BASIS = ("GB/T 14689-2008", "GB/T 10609.1-2008", "GB/T 14690-1993",
          "GB/T 4457.4-2002", "GB/T 4458.1-2002", "GB/T 4458.4-2003",
          "GB/T 4458.5-2003", "GB/T 4458.6-2002")
+SECTION_NAMES = {"full": "轴向全剖", "half": "轴向半剖"}
+SECTION_SUFFIXES = {"full": "F", "half": "H"}
+
+
+def section_orientation(axis=0, angle=0):
+    if type(axis) is not int or axis < 0:
+        raise ValueError("请选择有效的剖切轴系")
+    if type(angle) not in (int, float) or not 0 <= angle <= 360:
+        raise ValueError("剖切角度须在 0° 至 360° 内")
+    return axis, round(float(angle), 6) % 360
+
+
+def section_angle_text(angle):
+    return f"{angle:.6f}".rstrip("0").rstrip(".")
+
+
+def section_suffix(mode, axis, angle):
+    if not axis and not angle:
+        return SECTION_SUFFIXES[mode]
+    return f"{SECTION_SUFFIXES[mode]}-A{axis+1}-R{section_angle_text(angle).replace('.', 'p')}"
 
 
 def ratio(f):
@@ -22,7 +42,7 @@ def deviations(data):
         raise ValueError("尺寸偏差格式错误")
     clean = {}
     for key, pair in data.items():
-        if not isinstance(key, str) or not re.fullmatch(r"[PS][0-9]{1,3}-[0-9a-f]{12}", key):
+        if not isinstance(key, str) or not re.fullmatch(r"[PSFH][0-9]{1,3}-[0-9a-f]{12}", key):
             raise ValueError("缺少图样尺寸标识")
         if (not isinstance(pair,list) or len(pair)!=2 or
                 not all(type(v) in (int,float) and abs(v)<=10000 and math.isfinite(v) and
@@ -47,7 +67,7 @@ def _projection(s):
     s.line(366.5,53,366.5,65,"CENTER")
 
 
-def title_block(s, options, code, section, group, qty, node, basis):
+def title_block(s, options, code, section, group, qty, node, basis, *, section_mode=None, orientation=None):
     # Unbound sheet. Centering marks intentionally straddle the drawing frame.
     s.box(*FRAME)
     for a,b,c,d in [(210,0,210,15),(210,282,210,297),(0,148.5,15,148.5),(405,148.5,420,148.5)]:
@@ -90,8 +110,12 @@ def title_block(s, options, code, section, group, qty, node, basis):
     cell(345,410,17,code,5)
     # Preserve full identifiers outside the compact signature area.
     s.text(16,280,node or options["title"],3.5,fit=186)
+    section_name = SECTION_NAMES.get(section_mode, "断面" if section else "")
+    if orientation is not None:
+        axis, angle = orientation
+        section_name += f" · 轴 {axis+1} / {section_angle_text(angle)}°"
     s.text(216,280,("单件图" if node else "零件图" if group else "装配图")+
-           ("   /   断面" if section else ""),3.5,fit=66)
+           ("   /   "+section_name if section_name else ""),3.5,fit=80 if orientation else 66)
     s.text(307,280,"设计草图    未审定，禁止直接投产",3.5,"VERIFY",fit=94)
     s.text(16,58,"技术要求",5)
     s.text(86,58,basis,3.5,"VERIFY",fit=136)
@@ -103,14 +127,18 @@ def title_block(s, options, code, section, group, qty, node, basis):
         s.note_anchors.append(dict(x=26+min(185,3.5*_width(line)),y=297-y))
 
 
-def cutting_plane(s, x1, x2, y):
+def cutting_plane(s, x1, x2, y, *, section_mode=None):
     """End marks on plan. The section is viewed towards +X, up on plan."""
     for x,sign in ((x1-7,1),(x2+7,-1)):
         s.line(x,y,x+sign*6,y,"FRAME")
         s.line(x,y-10,x,y,"TABLE")
-        s.path([(x-0.65,y-3),(x,y),(x+0.65,y-3),(x-0.65,y-3)],"FRAME")
+        points = [(x-.65,y-3),(x,y),(x+.65,y-3)]
+        if section_mode:
+            s.triangle(points, "FRAME")
+        else:
+            s.path(points+[points[0]], "FRAME")
         s.text(x,y-14,"A",5,center=True)
-    s.text(131,268,"A—A",5,center=True)
+    s.text(131,273 if section_mode else 268,"A—A",5,center=True)
 
 
 def review(s, code, node, section, options, view_spans, method):

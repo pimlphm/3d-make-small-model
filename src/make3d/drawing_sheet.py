@@ -290,6 +290,10 @@ class Sheet:
     def box(self,x,y,X,Y,layer="FRAME"):
         self.path([(x,y),(X,y),(X,Y),(x,Y),(x,y)],layer)
 
+    def triangle(self, points, layer):
+        self.m.add_solid([self.xy(*point) for point in points], dxfattribs={"layer": layer})
+        self.svg.append(f'<polygon data-layer="{layer}" fill="{LAYERS[layer][3]}" points="{_svg_points(points)}"/>')
+
     def text(self,x,y,value,h=3.,layer="NOTES",*,center=False,fit=None,vertical=False,draft=False):
         value=str(value)
         if not value:

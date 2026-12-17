@@ -1,5 +1,6 @@
 import { inspectionPanel, post } from './inspection.js';
 import { drawingCatalog } from './drawing-catalog.js';
+import { drawingZoomMarkup, mountDrawingZoom } from './drawing-zoom.js';
 const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat('zh-CN');
 let generation = 0;
@@ -9,6 +10,8 @@ export function closeDrawing() {
   ++generation;
   catalogRequest?.abort();
   catalogRequest = undefined;
+  $('drawing-panel').ondrawingclose?.();
+  $('drawing-panel').ondrawingclose = null;
   $('drawing-panel').hidden = $('drawing-nav').hidden = true;
   if ($('drawing-catalog-nav')) $('drawing-catalog-nav').hidden = true;
   $('drawing-panel').onpartdrawing = null;
@@ -25,7 +28,9 @@ export function showDrawing(result, job, rescale) {
   panel.innerHTML = '<div class="drawing-bar"><h3>工程图</h3>' +
     '<button id="drawing-assembly" type="button">总装图</button>' +
     '<select aria-label="图纸范围" id="drawing-part" hidden><option value="">总装图</option></select>' +
-    '<select id="drawing-view" aria-label="工程图视图"><option value="">三视图</option><option value="section">轴向断面</option></select>' +
+    '<select id="drawing-view" aria-label="工程图视图"><option value="">三视图</option><option value="full">轴向全剖</option>' +
+    '<option value="half">轴向半剖</option><option value="section">轴向断面</option></select>' +
+    '<button id="drawing-redraw-section" type="button" hidden>按三维剖切重绘</button>' +
     '<button id="drawing-qc" disabled>气泡质检</button><button id="drawing-pack" disabled>全机图册</button>' +
     '<a id="drawing-archive" hidden download="single-parts.zip">下载图册</a>' +
     '<button id="drawing-print" hidden>打印 A3</button><a id="drawing-dxf" hidden>下载 DXF</a></div>' +
@@ -41,7 +46,7 @@ export function showDrawing(result, job, rescale) {
     '<section id="inspection" hidden></section>' +
     '<div id="drawing-message" role="status"></div>' +
     '<div id="drawing-document" hidden>' +
-    '<a id="drawing-open" target="_blank" rel="noopener" title="在新窗口放大图纸"><img id="drawing-preview" alt="三维模型二维工程图"></a>' +
+    drawingZoomMarkup('<div class="sheet-zoom-paper"><img id="drawing-preview" alt="三维模型二维工程图"></div>', 'drawing-open') +
     '<details id="drawing-review"><summary>出图审查</summary><p></p><a download>下载检查记录</a></details>' +
     '<details><summary>图签、尺寸偏差与加工要求</summary>' +
     '<form id="drawing-edit"><div><label>名称<input name="title" required maxlength="96"></label>' +
@@ -62,10 +67,19 @@ export function showDrawing(result, job, rescale) {
     msg.after(scale);
   }
   const quality = inspectionPanel($('inspection'), doc, $('drawing-qc'));
+  const zoom = mountDrawingZoom(doc.querySelector('.sheet-zoom'));
+  const viewer = $('viewport'), redraw = $('drawing-redraw-section');
+  const viewerEvents = new AbortController();
+  const viewerObserver = new MutationObserver(updateRedraw);
+  if (viewer) viewerObserver.observe(viewer,{attributes:true,attributeFilter:['class']});
+  for (const id of ['section-axis','section-angle']) $(id)?.addEventListener('input',updateRedraw,{signal:viewerEvents.signal});
+  panel.ondrawingclose = () => {
+    quality.close(); zoom.destroy(); viewerObserver.disconnect(); viewerEvents.abort();
+  };
   const pack = $('drawing-pack'), archive = $('drawing-archive'), progress = $('drawing-export');
   const assembly = $('drawing-assembly'), selection = $('drawing-selection');
   const catalogHost = $('drawing-catalog');
-  const catalog = drawingCatalog(catalogHost, name => chooseSheet(name));
+  const catalog = drawingCatalog(catalogHost, name => chooseSheet(name, view.value));
   let defaults = null, active = null, count = 0, currentSheet;
   let instances = new Map(), firstNode, waitingForCatalog, drawingPending = false;
   const firstSheet = result.drawing?.drafting ? result.drawing : null;
@@ -116,6 +130,22 @@ export function showDrawing(result, job, rescale) {
     selection.hidden = !item;
     if (item) selection.textContent = item.serial+' · '+item.title;
     assembly.textContent = name ? '返回总装' : '总装图';
+    updateRedraw();
+  }
+
+  function useViewerSection(node, selectedView) {
+    return !node && ['full','half'].includes(selectedView) && !!viewer?.classList.contains('axial-active');
+  }
+
+  function viewerOrientation(node, selectedView) {
+    if (!useViewerSection(node,selectedView)) return {};
+    return {section_axis:Number($('section-axis')?.value || 0),section_angle:Number($('section-angle')?.value || 0)};
+  }
+
+  function updateRedraw() {
+    const orientation = viewerOrientation(part.value,view.value);
+    redraw.hidden = orientation.section_axis === undefined;
+    if (!redraw.hidden) redraw.title = `轴 ${orientation.section_axis+1} · ${orientation.section_angle}°`;
   }
 
   async function loadCatalog() {
@@ -168,11 +198,12 @@ export function showDrawing(result, job, rescale) {
     if (name && !instances.has(name)) return false;
     if (!quality.canLeave()) {
       updateSelection(active?.node || '');
-      view.value = active?.section ? 'section' : '';
+      view.value = active?.view || '';
       return false;
     }
     updateSelection(name);
     view.value = selectedView;
+    updateRedraw();
     doc.hidden = true;
     return refresh();
   }
@@ -204,22 +235,33 @@ export function showDrawing(result, job, rescale) {
     const current = ++generation;
     drawingPending = true;
     quality.close();
-    const node = part.value || null, section = Boolean(view.value);
+    const node = part.value || null, requestedView = view.value;
+    const section = requestedView === 'section';
+    const section_mode = ['full','half'].includes(requestedView) ? requestedView : undefined;
+    const orientation = options && active?.node === node && active?.view === requestedView
+      ? {section_axis:active.inspectionRequest.section_axis,section_angle:active.inspectionRequest.section_angle}
+      : viewerOrientation(node,requestedView);
     $('drawing-qc').disabled = true;
     link.hidden = $('drawing-print').hidden = true;
-    if (!currentSheet) doc.hidden = true;
-    else $('drawing-open').hidden = true;
+    doc.hidden = true;
     msg.textContent = '正在生成工程图…';
     try {
       let data = initial;
       if (!data) {
         const response = await fetch('/api/drawings',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({job,node,section,options,remember:!!options})});
+          body:JSON.stringify({job,node,section,section_mode,...orientation,options,remember:!!options})});
         data = await response.json();
         if (!response.ok) throw Error(data.error);
       }
       if (current !== generation) return;
-      active = {job,node,section,options:data.options};
+      const currentView = data.section_mode || (data.section === true ? 'section' : requestedView);
+      const changed = active?.code !== data.code;
+      const inspectionRequest = {job,node,section,section_mode,options:data.options,
+        section_axis:data.section_axis ?? orientation.section_axis,
+        section_angle:data.section_angle ?? orientation.section_angle};
+      active = {node,view:currentView,code:data.code,inspectionRequest};
+      view.value = currentView;
+      updateRedraw();
       defaults = data.defaults;
       currentSheet = data;
       const review = $('drawing-review'), flags = data.drafting;
@@ -235,7 +277,11 @@ export function showDrawing(result, job, rescale) {
       link.download = data.code+'.dxf';
       $('drawing-open').href = $('drawing-preview').src = data.svg;
       link.hidden = doc.hidden = $('drawing-open').hidden = false;
-      msg.textContent = (node ? data.code+'　·　'+node+'　·　' : '')+data.basis+'　·　A3 横向　'+flags.scale+'　·　模型 1:1 mm　·　'+data.dimensions_mm.length+' 项尺寸';
+      if (changed) zoom.reset();
+      const viewName = view.selectedOptions[0]?.textContent || '';
+      const orientationText = data.section_mode && !node
+        ? `　·　轴 ${(data.section_axis ?? 0)+1} · ${data.section_angle ?? 0}°` : '';
+      msg.textContent = data.code+'　·　'+(node ? node+'　·　' : '')+viewName+orientationText+'　·　'+data.basis+'　·　A3 横向　'+flags.scale+'　·　模型 1:1 mm　·　'+data.dimensions_mm.length+' 项尺寸';
       if (location.hash==='#drawing-panel') panel.scrollIntoView({block:'start'});
       return true;
     } catch(error) {
@@ -250,16 +296,17 @@ export function showDrawing(result, job, rescale) {
     }
   }
   part.onchange = view.onchange = () => chooseSheet(part.value, view.value);
+  redraw.onclick = () => {if (!drawingPending && quality.canLeave()) refresh();};
   assembly.onclick = async () => {
-    if ((part.value || view.value || !currentSheet) && !await chooseSheet('')) return;
+    if ((part.value || !currentSheet || active?.view !== view.value) && !await chooseSheet('',view.value)) return;
     $('restore-assembly')?.click();
   };
   $('drawing-qc').onclick = async () => {
     if (!quality.canLeave()) return;
     if (!part.value) {
-      if (!firstNode || !await chooseSheet(firstNode)) return;
+      if (!firstNode || !await chooseSheet(firstNode,view.value)) return;
     }
-    quality.toggle(active);
+    quality.toggle(active.inspectionRequest);
   };
   $('drawing-print').onclick = () => {
     const picture = $('inspection').hidden ? $('drawing-preview') : $('qc-preview');
@@ -273,6 +320,7 @@ export function showDrawing(result, job, rescale) {
   $('drawing-reset').onclick = () => { if(defaults) fill(defaults); };
   form.onsubmit = event => {
     event.preventDefault();
+    if (drawingPending) return;
     const data = new FormData(form);
     const fields={notes:data.getAll('note'),deviations:{...currentSheet.options.deviations}};
     for (const k of ['title','material','organization','revision','designer','date']) fields[k]=data.get(k);

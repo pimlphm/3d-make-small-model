@@ -2,7 +2,11 @@
 
 从草图、轴系 DXF 或机型库生成三维装配和可编辑二维工程图。工作台自动建立轴系有限元模型，提供临界转速、非平衡响应和升降速回放。结果用于概念设计与方案核对，不能直接用于投产或确定安全转速。
 
-**[下载 v0.7.0 和单件图册](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.0)** · [机型、工程图与计算说明](docs/rotating-machinery.md) · [导入示例](examples/rotors)
+**[下载 v0.7.1 与剖视样图](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.1)** · [v0.7.0 单件图册](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.7.0) · [机型、工程图与计算说明](docs/rotating-machinery.md) · [导入示例](examples/rotors)
+
+**[沿轴线剖视与局部放大](docs/drafting.md#沿轴线剖视与局部放大)**　选“全剖”或“半剖”，用滚轮、双击或框选放大。可直接定位样机的前轴承、机匣螺栓、级间封严和燃油喷嘴。在二维总装图中选择“按三维剖切重绘”，即可生成同一根轴、同一角度的可编辑 DXF。
+
+![双转子涡扇纵向半剖，上方保留外形，下方显示内部](docs/ct10-half.png)
 
 **[民用双转子涡扇整机](docs/civil-turbofan.md)**　以一台样机演示 10 个总成、314 个零件组、4,541 个装配实例。目录可单列 2,191 个非叶片件。全套含整机、总成与逐件图纸，提供可编辑 DXF、STEP 和气泡检验表。附件内部等细节仍有简化。
 

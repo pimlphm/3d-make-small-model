@@ -540,7 +540,7 @@ def _feature_segments(piece,name):
     return points[edges[idx]][:,:,axes]*signs, front, (a|b)[idx]
 
 
-def _depth_test(lines,buffer,low,scale,observable,buried):
+def _depth_test(lines,buffer,low,scale,observable,buried,*,masked=False):
     """Subdivide only where occlusion changes along a projected feature."""
     if not len(lines):
         return [],[]
@@ -568,6 +568,11 @@ def _depth_test(lines,buffer,low,scale,observable,buried):
         z=np.minimum(np.minimum(buffer[y,x],buffer[y+1,x]),
                      np.minimum(buffer[y,x+1],buffer[y+1,x+1]))
         visible=(q[:,2]+.55>=z)&observable[section][ids]
+        if masked:
+            # A cut face is not a mesh silhouette. Its opaque interior must
+            # not admit a rear feature just because a neighbour lies outside.
+            visible &= ~np.isposinf(buffer[np.rint(q[:,1]).astype(np.int32),
+                                           np.rint(q[:,0]).astype(np.int32)])
         boundaries=np.flatnonzero((local==0)| (visible!=np.roll(visible,1)))
         ends=np.r_[boundaries[1:]-1,len(ids)-1]
         src=ids[boundaries]
@@ -879,6 +884,7 @@ class DrawingProjector:
     """Cache geometry and topology while emitting an editable drawing set."""
     def __init__(self,receipt):
         self.files=receipt["files"]
+        self.inlet_right=(receipt.get("structure_graph") or {}).get("intake_side")=="right"
         self.radial=bool((receipt.get("machine") or {}).get("radial_profile"))
         self.spec={item["name"]:item for item in (receipt.get("spec") or {}).get("parts",[])}
         raw=Path(self.files["bom"]).read_bytes()
@@ -964,7 +970,29 @@ class DrawingProjector:
             solids.append((z,z+p["height"],inner,radius,y,x,_longitudinal(item)))
         return solids
 
-    def project(self,node_name=None,*,group=None,section=True):
+    def project(self,node_name=None,*,group=None,section=True,section_mode=None,
+                section_axis=0,section_angle=0):
+        """Legacy section=True returns just the plane intersection.
+
+        A longitudinal full/half view additionally keeps visible features
+        behind the plane. Reuse the same full cut when switching modes.
+        """
+        from .section_views import apply_mode,normalize_selection
+        section_axis,section_angle=normalize_selection(section_axis,section_angle)
+        if section_mode is None:
+            if section_axis or section_angle:
+                raise ValueError("选择剖切轴或剖切角时须指定纵向剖视模式。")
+            return self._views(node_name,group,section,False)
+        if section_mode not in ("full","half"):
+            raise ValueError("纵向剖视模式须为 full 或 half。")
+        from copy import deepcopy
+        key=(node_name,group,section_axis,section_angle)
+        if getattr(self,"_axial_key",None)!=key:
+            self._axial_views=self._views(node_name,group,True,True,section_axis,section_angle)
+            self._axial_key=key
+        return apply_mode(deepcopy(self._axial_views),section_mode)
+
+    def _views(self,node_name,group,section,axial,section_axis=0,section_angle=0):
         if node_name is not None and group is not None:
             raise ValueError("请指定实体名或部件组名中的一项。")
         if node_name is not None:
@@ -979,23 +1007,38 @@ class DrawingProjector:
         bounds=np.stack([boxes[:,0].min(axis=0),boxes[:,1].max(axis=0)])
         if not np.isfinite(bounds).all() or np.any(bounds[1]<=bounds[0]):
             raise ValueError("不支持退化的 CAD 包围盒。")
+        rotated=axial and (section_angle!=0 or self.inlet_right)
+        if axial:
+            from .section_views import SectionFrame
+            frame=SectionFrame(self,items,bounds,section_axis,section_angle)
+        def finish(result,pieces=None):
+            if axial:
+                from .section_views import longitudinal
+                longitudinal(self,items,bounds,result,pieces,frame)
+            return result
         solids=self._cylinders(items)
         if solids:
-            return _round_views(solids,bounds,section)
+            if axial and frame.reverse:
+                total=float(bounds[:,2].sum())
+                solids=[(total-b,total-a,*rest) for a,b,*rest in solids]
+            return finish(_round_views(solids,bounds,section))
         item=(self.definition(items[0]) or {}) if len(items)==1 else {}
         if item and not (self.radial and node_name is None and group is None):
-            if item.get("operation") in {"bolt_row","nut_row"}:
+            if not rotated and item.get("operation") in {"bolt_row","nut_row"}:
                 fastener=_fastener_views(item,bounds,section)
                 if fastener is not None:
-                    return fastener
-            turned=_turned_part(item,bounds,section)
+                    return finish(fastener)
+            recipe=frame.turned(item) if rotated else item
+            turned=_turned_part(recipe,bounds,section) if recipe else None
             if turned is not None:
-                return turned
+                return finish(turned)
         needs_right=self.radial and node_name is None and group is None
-        exact_profile=(item.get("operation")=="profile_extrude" and not item.get("cuts")
+        exact_profile=(not rotated and item.get("operation")=="profile_extrude" and not item.get("cuts")
                        and not any(item.get("rotation",[])))
         if section or needs_right or not exact_profile:
             pieces=[self._piece(r["name"]) for r in items]
+            if rotated:
+                bounds=frame.rotate(pieces,bounds,self,items)
         method="CAD-GLB-feature-edges-depth-tested"
         if exact_profile:
             views={key:_frame(bounds,key) for key in _VIEWS}
@@ -1007,7 +1050,7 @@ class DrawingProjector:
         if needs_right:
             views["right"]=_project(pieces,bounds,"right")
         cut=None
-        if section:
+        if section and not axial:
             x=0. if len(items)>1 and bounds[0,0]<0<bounds[1,0] else float(bounds[:,0].mean())
             span=float(np.ptp(bounds,axis=0).max())
             pitch=span/55
@@ -1020,14 +1063,17 @@ class DrawingProjector:
                 paths=_section(*piece[:2],x,span*1.e-7)
                 sliced["visible"].extend(paths)
                 spec=self.definition(row) or row
-                axial=abs((lo[0]+hi[0])/2-x)<span*1e-7
-                if not (axial and _longitudinal(spec)):
+                on_axis=abs((lo[0]+hi[0])/2-x)<span*1e-7
+                if not (on_axis and _longitudinal(spec)):
                     sliced["hatch"].extend(_hatch(paths,pitch,1 if i%2 else -1))
             if sliced["visible"]:
                 cut=sliced
-        return dict(**views,section=cut,bounds_mm=bounds.tolist(),method=method)
+        result=dict(**views,section=cut,bounds_mm=bounds.tolist(),method=method)
+        return finish(result,pieces if axial else None)
 
 
-def project_views(receipt,*,node_name=None,group=None,section=True):
-    return DrawingProjector(receipt).project(node_name,group=group,section=section)
+def project_views(receipt,*,node_name=None,group=None,section=True,section_mode=None,
+                  section_axis=0,section_angle=0):
+    return DrawingProjector(receipt).project(node_name,group=group,section=section,section_mode=section_mode,
+                                             section_axis=section_axis,section_angle=section_angle)
 

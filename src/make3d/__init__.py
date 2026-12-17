@@ -1,3 +1,3 @@
 """Local model tools for inspectable, verifiable 3D scene generation."""
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"

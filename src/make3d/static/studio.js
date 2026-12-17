@@ -9,6 +9,7 @@ let clearViewer = () => {};
 let highlightModel = () => {}, isolateJoint = () => {};
 let setTransientFrame = () => {};
 let conceptRecipe;
+import {axialViewer} from './axial-view.js';
 import {rotorMotion} from './rotor-motion.js';
 import {mountStudies} from './rotor-studies.js';
 const studies = mountStudies($('rotor-studies'));
@@ -403,7 +404,7 @@ async function showResult(result, jobId, version) {
   }
   $('extra-downloads').hidden = !otherDownloads.childElementCount;
   if (result.files.glb) {
-    try { await displayModel(result.files.glb,result.structure_graph || {},result.dynamics,result.spec); }
+    try { await displayModel(result.files.glb,result.structure_graph || {},result.dynamics,result.spec,result.machine); }
     catch (error) {
       if (workspaceVersion !== version) return;
       $('view-error').textContent = '预览加载失败：' + error.message + '。可下载 STEP 或 GLB 文件继续查看。';
@@ -594,7 +595,7 @@ async function initViewer() {
   const perspective = new THREE.PerspectiveCamera(38, 1, 0.001, 1e8);
   const orthographic = new THREE.OrthographicCamera(-1,1,1,-1,.001,1e8);
   let camera = perspective, view = 'exterior', aspect = 1;
-  const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+  const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.zoomToCursor = true;
   controls.enabled = false;
   const room = new RoomEnvironment(), pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(room,.04).texture; room.dispose(); pmrem.dispose();
@@ -607,10 +608,16 @@ async function initViewer() {
   grid.material.transparent = true; grid.material.opacity = .3;
   let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1, axialViewSign=1;
   let responseOverlay, lastResponseFrame, rotor, isolated = false, jointFocus = false, largeAssembly = false;
-  $('motion-play').addEventListener('playback', e=>{rotor?.playback(e.detail); invalidate();});
+  let playing = false, modelSpec;
+  $('motion-play').addEventListener('playback', e=>{
+    playing = e.detail;
+    if (playing && axial.active) changeView('exterior');
+    rotor?.playback(playing); invalidate();
+  });
   $('motion-play').onclick=()=> document.querySelector('.tv-play')?.click();
   let needsFrame = true;
   const invalidate = () => { needsFrame = true; };
+  const axial = axialViewer(host,invalidate);
   controls.addEventListener('change', invalidate);
   renderer.domElement.addEventListener('webglcontextrestored', invalidate);
   const clips = [new THREE.Plane(new THREE.Vector3(0,-1,0),0), new THREE.Plane(new THREE.Vector3(0,0,-1),0)];
@@ -636,6 +643,7 @@ async function initViewer() {
   const fit = () => {
     invalidate();
     if (!root) return;
+    if (axial.active) { axial.fit(); return; }
     root.updateMatrixWorld(true); fitPoints = [];
     let bounds;
     if (largeAssembly) {
@@ -692,10 +700,11 @@ async function initViewer() {
     orthographic.top = half; orthographic.bottom = -half; orthographic.zoom = 1;
     camera.position.copy(target).addScaledVector(direction,distance*1.12);
     camera.near = Math.max(size / 5000, .0001); camera.far = size * 100; camera.updateProjectionMatrix();
-    controls.target.copy(target); controls.minDistance = span * .05; controls.maxDistance = size * 12; controls.update();
+    controls.target.copy(target); controls.minDistance = span * .002; controls.maxDistance = size * 12; controls.update();
   };
   isolateJoint = names => {
     if (!root || (!isolated && !names.length)) return;
+    if (axial.active) changeView('exterior');
     const visible = meshEntries.filter(e => e.names.some(n => names.includes(n)));
     isolated = names.length === 2 && visible.length === 2;
     for (const e of meshEntries) e.mesh.visible = !isolated || visible.includes(e);
@@ -717,13 +726,42 @@ async function initViewer() {
   };
   $('restore-assembly').onclick = () => isolateJoint([]);
   $('fit').onclick = () => { jointFocus = false; fit(); };
-  $('cutaway').onchange = applyCutaway;
-  for (const preset of ['exterior','section','side','front']) $('view-'+preset).onclick = () => {
-    view = preset; $('cutaway').checked = ['section','side'].includes(view);
-    for (const name of ['exterior','section','side','front']) $('view-'+name).setAttribute('aria-pressed',String(name === view));
+  const presets = ['exterior','section','half','side','front'];
+  function markPreset(preset) {
+    view = preset;
+    for (const name of presets) $('view-'+name).setAttribute('aria-pressed',String(name === view));
+  }
+  function changeView(preset) {
+    if (!root) return;
+    document.querySelector('.view-more').open = false;
+    markPreset(preset);
+    $('cutaway').checked=false;
+    if (preset==='section' || preset==='half') {
+      if (!axial.active) {
+        if (playing) document.querySelector('.tv-play')?.click();
+        rotor?.playback(false); rotor?.reset();
+        $('explode').value=0;
+        for (const entry of meshEntries) entry.mesh.position.copy(entry.position);
+        controls.enabled=false; grid.visible=false;
+        scene.environmentIntensity = .46; renderer.toneMappingExposure = .73;
+        if (responseOverlay) responseOverlay.group.visible=false;
+        $('transient-view-legend').hidden=true;
+      }
+      axial.enter(preset==='section'?'full':'half',root,meshEntries,modelSpec,size);
+      return;
+    }
+    axial.leave(); controls.enabled=true; grid.visible=!isolated;
+    scene.environmentIntensity = .75; renderer.toneMappingExposure = .82;
+    if (lastResponseFrame) setTransientFrame(lastResponseFrame);
     applyCutaway(); fit();
+  }
+  $('cutaway').onchange = () => {
+    if (axial.active) {changeView('exterior'); $('cutaway').checked=true;}
+    applyCutaway();
   };
+  for (const preset of presets) $('view-'+preset).onclick = () => changeView(preset);
   $('explode').oninput = () => {
+    if (axial.active) changeView('exterior');
     invalidate();
     const amount = Number($('explode').value) / 100;
     rotor?.reset();
@@ -789,6 +827,7 @@ async function initViewer() {
     invalidate();
     lastResponseFrame = frame;
     if (!frame) { rotor?.reset(); removeResponseOverlay(); return; }
+    if (axial.active) return;
     if (!root || !Array.isArray(frame.nodes_m) || !frame.nodes_m.length) return;
     if (responseOverlay?.nodes !== frame.nodes_m) {
       removeResponseOverlay();
@@ -820,6 +859,7 @@ async function initViewer() {
     $('transient-view-legend').hidden = false;
   };
   clearViewer = () => {
+    axial.reset(); markPreset('exterior'); modelSpec=undefined;
     modelVersion += 1;
     setTransientFrame(null);
     rotor?.dispose();
@@ -830,13 +870,16 @@ async function initViewer() {
     grid.visible = false; controls.enabled = false;
     $('explode').value = 0; $('cutaway').checked = false;
   };
-  displayModel = async (url,reference={},dynamics,spec) => {
+  displayModel = async (url,reference={},dynamics,spec,machine) => {
     const version = ++modelVersion; $('view-error').hidden = true;
     const gltf = await new GLTFLoader().loadAsync(url);
     if (version !== modelVersion) { disposeModel(gltf.scene); return; }
+    axial.reset(); markPreset('exterior'); modelSpec=spec;
+    scene.environmentIntensity = .75; renderer.toneMappingExposure = .82;
     if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
     isolated=false; $('restore-assembly').hidden = true;
     root = gltf.scene;
+    const partTitles = new Map((machine?.components || []).map(c=>[c.id,c.title || c.label]));
     let meshCount = 0;
     root.traverse(obj => { if (obj.isMesh) meshCount++; });
     largeAssembly = meshCount >= 500;
@@ -879,7 +922,8 @@ async function initViewer() {
       // Preserve single-material meshes: an array with no geometry groups
       // makes three.js render no triangles for ordinary GLB primitives.
       obj.material=Array.isArray(obj.material) ? obj.material.map(material=>material.clone()) : obj.material.clone();
-      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,names,fullName:hierarchyName});
+      const label = partTitles.get(obj.name) || partTitles.get(obj.name.replace(/_\d{3,}$/, ''));
+      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,names,fullName:hierarchyName,label});
       for (const material of [].concat(obj.material)) {
         material.side = THREE.DoubleSide; material.envMapIntensity = .9;
         // GLTFLoader marks exports without NORMAL as flat; use the normals computed above.
@@ -889,33 +933,36 @@ async function initViewer() {
     rotor = rotorMotion(THREE,meshEntries,dynamics,spec);
     grid.scale.setScalar(size); grid.position.copy(center); grid.position.y = box.min.y - size * .02;
     grid.visible = true; controls.enabled = true;
-    $('explode').value = 0; $('cutaway').checked = view === 'section' || view === 'side';
+    $('explode').value = 0; $('cutaway').checked = false;
     host.classList.remove('is-empty');
     $('empty-view').hidden = true; applyCutaway(); fit();
     highlightModel(selectedParts, true);
     if (lastResponseFrame) setTransientFrame(lastResponseFrame);
   };
-  const resize = () => { const width = host.clientWidth, height = host.clientHeight; renderer.setSize(width,height); aspect = width/height; perspective.aspect = aspect; perspective.updateProjectionMatrix(); fit(); };
+  const resize = () => { const width = host.clientWidth, height = host.clientHeight; renderer.setSize(width,height); aspect = width/height; perspective.aspect = aspect; perspective.updateProjectionMatrix(); if (axial.active) axial.resize(); else fit(); };
   new ResizeObserver(resize).observe(host); resize();
   camera.position.set(2,1.5,2);
   // Dense multi-stage GLBs should not render continuously at idle.
   renderer.setAnimationLoop(() => {
-    controls.update();
-    if (needsFrame) { needsFrame=false; renderer.render(scene,camera); }
+    if (!axial.active) controls.update();
+    if (needsFrame) { needsFrame=false; renderer.render(scene,axial.active ? axial.camera : camera); }
   });
   highlightModel = (names, exact = false) => {
     invalidate();
     const selected = new Set(names);
     for (const entry of meshEntries) {
       const active = exact ? entry.names.some(name => selected.has(name)) : names.some(name => entry.fullName.includes(name));
+      entry.marked=active;
       for (const material of [].concat(entry.mesh.material)) {
         if (material.emissive) {material.emissive.setHex(active ? 0x195e76 : 0x000000);material.emissiveIntensity=.5;}
       }
     }
+    if (axial.active) axial.draw();
   };
   // Explicit redraw also permits a reliable local preview capture in a background tab.
   window.make3dPreview = {capturePng: () => {
-    resize(); controls.update(); renderer.render(scene,camera); return renderer.domElement.toDataURL('image/png');
+    if (axial.active) {renderer.render(scene,axial.camera);return axial.capture(renderer.domElement);}
+    controls.update(); renderer.render(scene,camera); return renderer.domElement.toDataURL('image/png');
   }};
 }
 
@@ -925,4 +972,17 @@ await Promise.all([loadFamilies().catch(console.warn),checkModel(), history().ca
 const requestedJob = new URLSearchParams(location.search).get('job');
 if (requestedJob && !isBusy && !activeJob && [...$('history').options].some(option => option.value === requestedJob)) {
   await loadJob(requestedJob);
+  // Bookmarks target an existing model only. Opening the studio without a
+  // job still starts with an empty viewport.
+  const request = new URLSearchParams(location.search), type = request.get('view');
+  if ($('history').value===requestedJob && ['full','half'].includes(type) &&
+      !$('viewport').classList.contains('is-empty')) {
+    $(type==='full'?'view-section':'view-half').click();
+    const target = request.get('focus');
+    if (target) {
+      const select = $('section-detail');
+      const option = [...select.options].find(o=>o.title===target);
+      if (option) {select.value=option.value;select.dispatchEvent(new Event('change'));}
+    }
+  }
 }

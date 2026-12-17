@@ -6,7 +6,10 @@ from threading import RLock
 
 from .drawing_sheet import Sheet, label, scale_description, default_notes, _clean, _factor, num
 
-from .drafting import cutting_plane, deviations, limits, review, title_block, verify_layout
+from .drafting import (
+    SECTION_SUFFIXES, cutting_plane, deviations, limits, review, section_orientation,
+    section_suffix, title_block, verify_layout,
+)
 
 _lock = RLock()
 REV = "drawing-6-gb-b"
@@ -40,9 +43,10 @@ def _options(options, receipt, group):
             "deviations":deviations(fields["deviations"])}
 
 
-def _titleblock(s, options, receipt, code, section, group, qty, node):
+def _titleblock(s, options, receipt, code, section, group, qty, node, *, section_mode=None, orientation=None):
     fields = {"organization":"3D Maker","designer":"","date":"","revision":"A",**options}
-    title_block(s,fields,code,section,group,qty,node,scale_description(receipt))
+    title_block(s,fields,code,section,group,qty,node,scale_description(receipt),
+                section_mode=section_mode,orientation=orientation)
 
 
 def _table(s,heading,headers,rows):
@@ -190,15 +194,19 @@ def _schedule(s,receipt,group,groups,spans,stations,part,method):
         _table(s,"装配明细    /    共 "+str(sum(map(len,groups.values())))+" 件",("名称","件数","总体积 (cm³)"),rows)
 
 
-def make_sheet(receipt, views, groups, group, options, code, folder, *, node=None, projector=None):
+def make_sheet(receipt, views, groups, group, options, code, folder, *, node=None, projector=None,
+               orientation=(0,0)):
     lower,upper=views["bounds_mm"]
     spans=[hi-lo for hi,lo in zip(upper,lower)]
     dx,dy,dz=spans
     f=_factor(max(dz/190,dy/66,dx/66,1e-6))
     s=Sheet(f)
     section=bool(views.get("section"))
+    section_mode=views.get("section_mode")
+    dimension_prefix=SECTION_SUFFIXES.get(section_mode, "S" if section else "P")
     qty=len(groups[group]) if group and node is None else 1
-    _titleblock(s, options, receipt, code, section, group, qty, node)
+    _titleblock(s, options, receipt, code, section, group, qty, node,
+                section_mode=section_mode, orientation=orientation if any(orientation) else None)
     if node and groups[group][0].get("part_no"):
         # Include the shared geometry ID and module, while retaining the unique occurrence name.
         row=groups[group][0]
@@ -229,6 +237,10 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
     if views["method"]=="analytic-hex-fastener":
         axis=True
         ax,ay=cx,cy
+    if section_mode:
+        axis=True
+        ax,ay=views["axis_mm"]
+        ay=front.get("axis_y_mm",ay)
     s.view(front,front_xy,(None,ay) if axis else None)
     s.view(top,top_xy,(None,ax) if axis else None)
     s.view(end,end_xy,(-ax,ay) if axis else None)
@@ -236,15 +248,18 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
         s.view(views["right"],lambda u,v:(61+(u-cx)/f,224+(v-cy)/f),(0,0))
         s.text(61,175,"右视图",3.5,"TABLE",center=True)
     if section:
-        cutting_plane(s,131-dz/(2*f),131+dz/(2*f),top_xy(cz,front["plane_x_mm"])[1])
+        cutting_plane(s,131-dz/(2*f),131+dz/(2*f),top_xy(cz,front["plane_x_mm"])[1],
+                      section_mode=section_mode)
 
     def dim(p1,p2,offset,*,vertical=False,diameter=False,label):
         measured=(p2[int(vertical)]-p1[int(vertical)])*f
         if measured<=1e-6:
             return
-        prefix="S" if section else "P"
-        token=sha256(json.dumps([label,num(measured),vertical,diameter]).encode()).hexdigest()[:12]
-        key=f"{prefix}{len(s.anchors)+1}-{token}"
+        identity=[label,num(measured),vertical,diameter]
+        if section_mode and any(orientation):
+            identity.extend(orientation)
+        token=sha256(json.dumps(identity).encode()).hexdigest()[:12]
+        key=f"{dimension_prefix}{len(s.anchors)+1}-{token}"
         tolerance=options.get("deviations",{}).get(key)
         if tolerance and limits(measured,tolerance)[0]<0:
             raise ValueError("下极限尺寸不能小于零")
@@ -326,10 +341,15 @@ def make_sheet(receipt, views, groups, group, options, code, folder, *, node=Non
     if node and not s.table_features and projector is not None and not profile and not stations:
         from .drafting_iso import draw_iso
         iso=draw_iso(s, projector, node)
-    for_view={k for k in options.get("deviations",{}) if k.startswith("S" if section else "P")}
+    for_view={k for k in options.get("deviations",{}) if k.startswith(dimension_prefix)}
     if for_view.difference(a["key"] for a in s.anchors):
         raise ValueError("尺寸偏差与当前图样不匹配，请重新载入图纸并核对尺寸")
     flags=review(s,code,node,section,options,[dz,dy,dx],views["method"])
+    if section_mode:
+        flags.update(section_mode=section_mode, cutting_plane="A—A", axis_mm=[ax,ay],
+                     section_plane_x_mm=front["plane_x_mm"], section_axis=orientation[0],
+                     section_angle=orientation[1])
+        flags.update({key:views[key] for key in ("section_normal_xyz","section_up_xyz") if key in views})
     flags["isometric"]=bool(iso)
     verify_layout(s,flags)
     return {**s.save(folder), "qty":qty, "table_features": s.table_features if node else [],
@@ -346,7 +366,8 @@ def _drawing_groups(projector, receipt):
     return projector.drawing_groups
 
 
-def drawing(receipt, folder, *, group=None, section=False, options=None, node=None, projector=None):
+def drawing(receipt, folder, *, group=None, section=False, section_mode=None, section_axis=0,
+            section_angle=0, options=None, node=None, projector=None):
     """Draw the assembly, one BOM group representative, or the exact selected instance.
 
     The caller can reuse a DrawingProjector for successive sheets of one assembly.
@@ -356,6 +377,8 @@ def drawing(receipt, folder, *, group=None, section=False, options=None, node=No
     from .drawing_views import DrawingProjector
     if not isinstance(section,bool) or any(v is not None and not isinstance(v,str) for v in (group,node)):
         raise ValueError("请选择有效视图和部件")
+    if section_mode is not None and section_mode not in ("full","half"):
+        raise ValueError("请选择轴向全剖或轴向半剖")
     if projector is not None and any(projector.files.get(k)!=receipt["files"].get(k) for k in ("bom","glb")):
         raise ValueError("投影器与装配文件不一致")
     if projector is None:
@@ -375,7 +398,9 @@ def drawing(receipt, folder, *, group=None, section=False, options=None, node=No
     fields=_options(options if options is not None else {},receipt,group)
     fingerprint=projector.fingerprint
     number=f"P{bom_index:04d}" if node is not None else f"{list(groups).index(group)+1 if group else 0:03d}"
-    code=f"{fingerprint}-{number}"+("-S" if section else "")
+    orientation=section_orientation(section_axis,section_angle) if section_mode and not group else (0,0)
+    suffix=section_suffix(section_mode,*orientation) if section_mode else "S" if section else ""
+    code=f"{fingerprint}-{number}"+(f"-{suffix}" if suffix else "")
     revision=REV+"-tol2" if fields["deviations"] else REV
     if node and entry.get("part_no"):
         revision+="-ct1"
@@ -389,16 +414,24 @@ def drawing(receipt, folder, *, group=None, section=False, options=None, node=No
             cached=json.loads(index.read_bytes())
             if "parts" not in cached:
                 cached["parts"]=_drawing_groups(projector, receipt)
+            if section_mode:
+                cached.update(section_axis=orientation[0],section_angle=orientation[1])
             return cached,output
         selected=node if node is not None else (groups[group][0]["name"] if group else None)
-        views=projector.project(selected,section=section)
+        views=projector.project(
+            selected,section_mode=section_mode,section_axis=orientation[0],section_angle=orientation[1]
+        ) if section_mode else projector.project(selected,section=section)
+        if section_mode and not views.get("section"):
+            raise ValueError("轴向剖切面没有穿过当前实体，请选择其他部件或返回三视图")
         if section and not views.get("section"):
             raise ValueError("该零件在所选平面上无有效断面，请查看三视图")
-        meta=make_sheet(receipt,views,groups,group,fields,code,output,node=node,projector=projector)
-        meta.update(code=code,options=fields,defaults=defaults,section=section,group=group,
+        meta=make_sheet(receipt,views,groups,group,fields,code,output,node=node,projector=projector,orientation=orientation)
+        meta.update(code=code,options=fields,defaults=defaults,section=bool(section or section_mode),group=group,
                     node=selected,instance=node is not None,bom_index=bom_index,
                     method=views["method"],basis=scale_description(receipt),
                     parts=_drawing_groups(projector, receipt))
+        if section_mode:
+            meta.update(section_mode=section_mode,section_axis=orientation[0],section_angle=orientation[1])
         (output/"drafting.json").write_text(json.dumps(meta["drafting"],ensure_ascii=False,indent=2),encoding="utf8")
         # Large assemblies share one directory. Store only data specific to this revision.
         saved={k:v for k,v in meta.items() if k!="parts"} if len(groups)>128 else meta

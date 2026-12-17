@@ -1,4 +1,6 @@
 // The server owns all nominal values, status decisions and downloadable snapshots.
+import {drawingZoomMarkup, mountDrawingZoom} from './drawing-zoom.js';
+
 export async function post(url, body) {
   const response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)});
@@ -8,11 +10,13 @@ export async function post(url, body) {
 }
 
 export function inspectionPanel(root, doc, toggle) {
-  let state, request, dirty = false, busy = false, selected = 1, mode = '', run = 0;
+  let state, request, zoom, dirty = false, busy = false, selected = 1, mode = '', run = 0;
   const get = id => root.querySelector('#qc-'+id);
   const canLeave = () => !busy && (!dirty || confirm('尚有未保存的检验记录，确认放弃修改？'));
   function close() {
     ++run;
+    zoom?.destroy();
+    zoom=undefined;
     root.hidden = true;
     root.replaceChildren();
     doc.hidden = false;
@@ -164,14 +168,16 @@ export function inspectionPanel(root, doc, toggle) {
       '<div class="qc-toolbar"><button id="qc-ai">AI 审图</button><button id="qc-save">保存并判定</button>'+
       '<label>批次 <input id="qc-lot" maxlength="64"></label><label>检验员 <input id="qc-operator" maxlength="64"></label>'+
       '<span id="qc-downloads" hidden><a id="qc-dxf">气泡 DXF</a><a id="qc-xlsx">检验表 Excel</a><a id="qc-csv">CSV</a><a id="qc-json">记录</a></span></div>'+
-      '<div class="qc-layout"><div><div id="qc-canvas"><img id="qc-preview" alt="零件气泡检验图"><div id="qc-pins"></div></div>'+
-      '<div class="qc-toolbar"><a id="qc-large" target="_blank" rel="noopener">放大</a>'+
+      '<div class="qc-layout"><div>'+
+      drawingZoomMarkup('<div class="sheet-zoom-paper" id="qc-canvas"><img id="qc-preview" alt="零件气泡检验图"><div id="qc-pins"></div></div>', 'qc-large')+
+      '<div class="qc-toolbar">'+
       '<button id="qc-add" title="保存已填内容并新增复核项">补标</button><button id="qc-move" title="移动当前气泡并保存">移位</button>'+
       '<button id="qc-auto">自动摆放</button><small id="qc-instruction"></small></div></div>'+
       '<div class="qc-notes"><h4>检验特性</h4><div id="qc-caption"></div>'+
       '<div id="qc-advice" hidden><p id="qc-source"></p><ul id="qc-gaps"></ul></div></div></div>'+
       '<div id="qc-table"><table><thead><tr><th>气泡</th><th>特性 / 要求</th><th>公称</th><th>下限</th><th>上限</th><th>实测</th><th>判定</th><th>检具</th><th>备注</th></tr></thead>'+
       '<tbody id="qc-rows"></tbody></table></div><small>长度用 mm，角度用 °。填写已核定的绝对上下限，含边界。技术要求由人工复核。概念图不作为生产放行依据。</small></div>';
+    zoom = mountDrawingZoom(root.querySelector('.sheet-zoom'), {canPan:()=>!mode});
     get('work').oninput=markDirty;
     get('ai').onclick=()=>submit('ai');
     get('save').onclick=()=>submit('save');

@@ -193,7 +193,10 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 pack_executor.submit(work)
             return packs[identifier].copy()
 
+    recent_axial_projector = None
+
     def render_drawing(identifier, result, request, route="/api/drawings"):
+        nonlocal recent_axial_projector
         from .engineering_drawing import drawing
         folder=(output_dir/identifier).resolve()
         if folder.parent!=output_dir:
@@ -208,7 +211,11 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 raise ValueError("此任务缺少建模文件，请重新导入")
             files[name]=path
         receipt = {**result, "files": files}
-        choices_path = folder/"drawing-choices.json"
+        mode = request.get("section_mode")
+        if mode not in (None, "full", "half"):
+            raise ValueError("请选择轴向全剖或轴向半剖")
+        choices_path = folder/(f"drawing-{mode}-choices.json" if mode and route != "/api/drawing-pack"
+                               else "drawing-choices.json")
         def read_choices():
             return json.loads(choices_path.read_bytes()) if choices_path.exists() else {}
         with lock:
@@ -216,19 +223,35 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
         if route == "/api/drawing-pack":
             return request_pack(identifier, receipt, folder, request.get("start") is True, choices)
         node = request.get("node")
-        opts = request.get("options", choices.get(node) if isinstance(node, str) else None)
-        meta,out=drawing(receipt,folder,group=request.get("group"),node=node,
-                         section=request.get("section",False),options=opts)
+        group = request.get("group")
+        from .drafting import section_orientation
+        axis,angle = (0,0)
+        if mode and node is None and group is None:
+            axis,angle = section_orientation(request.get("section_axis",0),request.get("section_angle",0))
+        choice = node if isinstance(node,str) else f"group:{group}" if mode and group else "assembly" if mode else None
+        if mode and (axis or angle):
+            choice = f"assembly:{axis}:{angle}"
+        opts = request.get("options", choices.get(choice))
+        projector = None
+        if mode:
+            from .drawing_views import DrawingProjector
+            with lock:
+                if recent_axial_projector is None or recent_axial_projector[0] != identifier:
+                    recent_axial_projector = identifier, DrawingProjector(receipt)
+                projector = recent_axial_projector[1]
+        meta,out=drawing(receipt,folder,group=group,node=node,
+                         section=request.get("section",False),section_mode=mode,section_axis=axis,
+                         section_angle=angle,options=opts,projector=projector)
         if route == "/api/inspection":
             from .inspection import inspect_sheet
             state, record = inspect_sheet(meta, out, request, endpoint=endpoint, model=model)
             prefix = "/artifacts/"+record.relative_to(output_dir).as_posix()+"/"
             return {**state, "svg": prefix+"balloon.svg", "dxf": prefix+"balloon.dxf",
                     "csv": prefix+"report.csv", "xlsx": prefix+"report.xlsx", "json": prefix+"record.json"}
-        if node and request.get("remember") is True:
+        if choice is not None and request.get("remember") is True:
             with lock:
                 choices = read_choices()
-                choices[node] = meta["options"]
+                choices[choice] = meta["options"]
                 tmp = choices_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(choices, ensure_ascii=False), encoding="utf8")
                 tmp.replace(choices_path)

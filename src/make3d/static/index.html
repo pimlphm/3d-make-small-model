@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/machine-inspector.css">
   <link rel="stylesheet" href="/static/hand-profile.css">
   <link rel="stylesheet" href="/static/drawings.css">
+  <link rel="stylesheet" href="/static/axial-view.css">
   <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -49,7 +50,8 @@
       <div id="view-error" role="status" hidden></div>
       <div class="view-presets" role="group" aria-label="视图">
         <button id="view-exterior" type="button">外观</button>
-        <button id="view-section" type="button">剖视</button>
+        <button id="view-section" type="button" title="通过轴线的纵向全剖">全剖</button>
+        <button id="view-half" type="button" title="轴线上方保留外形，下方纵剖">半剖</button>
         <button id="fit" type="button">适应</button>
         <button id="restore-assembly" type="button" hidden>返回总装</button>
         <details class="view-more">
@@ -62,6 +64,19 @@
           </div>
         </details>
       </div>
+      <button id="section-screen" type="button" aria-pressed="false">全屏</button>
+      <canvas id="axial-ink" width="1" height="1" aria-label="纵剖图，滚轮缩放，拖动平移，双击放大"></canvas>
+      <div class="axial-tools" role="group" aria-label="纵剖工具">
+        <select id="section-axis" aria-label="剖切轴线"></select>
+        <label><input id="section-angle" aria-label="剖切角度" type="number" value="0" step="any">°</label>
+        <select id="section-detail" aria-label="局部放大"></select>
+        <button id="section-box" type="button" aria-pressed="false" title="拖出矩形放大，Esc 取消">框选</button>
+        <button id="section-measure" type="button" aria-pressed="false" title="选取剖面轮廓上两点，读数为网格近似值">测距</button>
+        <button id="section-out" type="button" aria-label="缩小">−</button>
+        <button id="section-zoom" type="button" title="恢复整图">1.0×</button>
+        <button id="section-in" type="button" aria-label="放大">＋</button>
+      </div>
+      <output id="section-part" hidden></output>
       <div id="transient-view-legend" hidden><button type="button" id="motion-play">播放</button><span id="transient-view-caption"></span><a href="#transient-workspace">时程</a></div>
     </div>
     <nav id="result-nav" class="design-flow" aria-label="建模结果" hidden>
