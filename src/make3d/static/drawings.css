@@ -49,3 +49,18 @@
 #qc-rows [data-status=合格] td:nth-last-child(3) {color:#00694c;font-weight:600}
 button.part-sheet {font-size:12px;color:var(--accent);margin-left:5px;padding:3px 6px}
 @media(max-width:760px) {.qc-layout {grid-template-columns:1fr;gap:4px}.qc-notes{max-height:210px}#drawing-part{max-width:100%}#qc-downloads{margin:0}}
+
+#drawing-review{margin-bottom:9px;font-size:13px}
+#drawing-review p{color:#7d4c14;margin:8px 0}
+#drawing-edit label{grid-template-columns:68px 1fr}
+#drawing-limits{border:1px solid var(--line);border-radius:6px;padding:7px 12px 13px;font-size:13px;min-width:0}
+#drawing-limits small{color:var(--muted)}
+#drawing-limits>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr));gap:8px 24px;margin-top:9px}
+#drawing-limits>div>div{display:grid;grid-template-columns:minmax(96px,1.6fr) 1fr 1fr;align-items:center;gap:6px}
+#qc-table input[readonly]{background:#f0f2f2;color:#344e47}
+@media print{
+  @page{size:A3 landscape;margin:0}
+  body:has(#drawing-print-sheet)>:not(#drawing-print-sheet){display:none!important}
+  html:has(#drawing-print-sheet),body:has(#drawing-print-sheet){margin:0!important;padding:0!important;background:white!important;display:block!important;max-width:none!important;width:420mm!important;height:297mm!important;overflow:hidden}
+  #drawing-print-sheet[hidden]{display:block!important;width:420mm!important;height:297mm!important;margin:0!important;position:absolute;left:0;top:0}
+}

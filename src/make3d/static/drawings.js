@@ -18,14 +18,18 @@ export function showDrawing(result, job, rescale) {
     '<select id="drawing-view" aria-label="工程图视图"><option value="">三视图</option><option value="section">轴向断面</option></select>' +
     '<button id="drawing-qc" disabled>气泡质检</button><button id="drawing-pack">全部单件图</button>' +
     '<a id="drawing-archive" hidden download="single-parts.zip">下载整包</a>' +
-    '<a id="drawing-dxf" hidden>下载 DXF</a></div>' +
+    '<button id="drawing-print" hidden>打印 A3</button><a id="drawing-dxf" hidden>下载 DXF</a></div>' +
     '<div id="drawing-export" role="status"></div><section id="inspection" hidden></section>' +
     '<div id="drawing-message" role="status"></div>' +
     '<div id="drawing-document" hidden>' +
     '<a id="drawing-open" target="_blank" rel="noopener" title="在新窗口放大图纸"><img id="drawing-preview" alt="三维模型二维工程图"></a>' +
-    '<details><summary>编辑图签与加工要求</summary>' +
+    '<details id="drawing-review"><summary>出图审查</summary><p></p><a download>下载检查记录</a></details>' +
+    '<details><summary>图签、尺寸偏差与加工要求</summary>' +
     '<form id="drawing-edit"><div><label>名称<input name="title" required maxlength="96"></label>' +
     '<label>材料<input name="material" required maxlength="32"></label></div>' +
+    '<div><label>单位名称<input name="organization" maxlength="30" required></label><label>图样版次<input name="revision" maxlength="8" required></label></div>' +
+    '<div><label>设计人员<input name="designer" maxlength="12"></label><label>制图日期<input name="date" type="date"></label></div>' +
+    '<fieldset id="drawing-limits"><legend>独立尺寸偏差 · mm</legend><small>仅填写有设计依据的偏差。留空表示待核定，填写后同步检验极限。</small><div></div></fieldset>' +
     [1,2,3,4].map(i=>'<label>要求 '+i+'<input name="note" required maxlength="66"></label>').join('') +
     '<div><button>更新工程图</button><button type="button" id="drawing-reset">恢复默认</button></div></form></details></div>';
   const part = $('drawing-part'), view = $('drawing-view'), link = $('drawing-dxf');
@@ -71,7 +75,26 @@ export function showDrawing(result, job, rescale) {
     part.value=name;view.value='';part.onchange();
     panel.scrollIntoView({block:'start',behavior:'smooth'});
   };
+  let currentSheet;
   const fill = opt => {
+    for (const key of ['organization','revision','designer','date']) form.elements[key].value=opt[key]||'';
+    const limits = $('drawing-limits').querySelector('div');
+    limits.replaceChildren();
+    for (const [i,anchor] of currentSheet.anchors.entries()) {
+      const row=document.createElement('div');
+      const name=document.createElement('span');
+      name.textContent=anchor.label+'  '+(anchor.diameter?'Ø':'')+Number(currentSheet.dimensions_mm[i].toFixed(3));
+      row.append(name);
+      for (const [j,desc] of ['下偏差','上偏差'].entries()) {
+        const input=document.createElement('input');
+        input.type='number';input.step='0.000001';input.min='-10000';input.max='10000';
+        input.name=anchor.key;input.value=opt.deviations?.[anchor.key]?.[j]??'';
+        input.placeholder=desc;input.setAttribute('aria-label',name.textContent+' '+desc);
+        input.oninput=()=>row.querySelectorAll('input').forEach(e=>e.setCustomValidity(''));
+        row.append(input);
+      }
+      limits.append(row);
+    }
     form.elements.title.value = opt.title;
     form.elements.material.value = opt.material;
     [...form.querySelectorAll('[name=note]')].forEach((el,i) => el.value = opt.notes[i]);
@@ -81,7 +104,7 @@ export function showDrawing(result, job, rescale) {
     quality.close();
     const node = part.value || null, section = Boolean(view.value);
     $('drawing-qc').disabled = true;
-    link.hidden = true;
+    link.hidden = $('drawing-print').hidden = true;
     if (!loaded) doc.hidden = true;
     else $('drawing-open').hidden = true;
     msg.textContent = '正在生成工程图…';
@@ -110,6 +133,13 @@ export function showDrawing(result, job, rescale) {
       }
       active = {job,node,section,options:data.options};
       defaults = data.defaults;
+      currentSheet = data;
+      const review = $('drawing-review'), flags = data.drafting;
+      review.querySelector('summary').textContent = '出图审查　'+flags.checks.filter(x=>x.passed).length+' 项结构检查通过 · 待复核 '+flags.pending.length+' 项';
+      review.querySelector('p').textContent = '待复核　'+flags.pending.join('、')+'。图纸未审定，禁止直接投产。';
+      review.querySelector('a').href = data.review_url;
+      review.querySelector('a').download = data.code+'-review.json';
+      $('drawing-print').hidden = false;
       $('drawing-qc').disabled = !count;
       if(options) modified();
       fill(data.options);
@@ -117,7 +147,7 @@ export function showDrawing(result, job, rescale) {
       link.download = data.code+'.dxf';
       $('drawing-open').href = $('drawing-preview').src = data.svg;
       link.hidden = doc.hidden = $('drawing-open').hidden = false;
-      msg.textContent = (node ? data.code+'　·　'+node+'　·　' : '')+data.basis+'　·　1∶1 mm　·　'+data.dimensions_mm.length+' 项标注';
+      msg.textContent = (node ? data.code+'　·　'+node+'　·　' : '')+data.basis+'　·　A3 横向　'+flags.scale+'　·　模型 1:1 mm　·　'+data.dimensions_mm.length+' 项尺寸';
       if (location.hash==='#drawing-panel') panel.scrollIntoView({block:'start'});
     } catch(error) {
       if (current !== generation) return;
@@ -143,11 +173,32 @@ export function showDrawing(result, job, rescale) {
     }
     quality.toggle(active);
   };
+  $('drawing-print').onclick = () => {
+    const picture = $('inspection').hidden ? $('drawing-preview') : $('qc-preview');
+    if (!picture || !picture.complete || !picture.naturalWidth) return;
+    const copy=picture.cloneNode(false);
+    copy.id='drawing-print-sheet';
+    copy.hidden=true;
+    document.body.append(copy);
+    copy.decode().then(()=>window.print()).finally(()=>copy.remove());
+  };
   $('drawing-reset').onclick = () => { if(defaults) fill(defaults); };
   form.onsubmit = event => {
     event.preventDefault();
     const data = new FormData(form);
-    refresh(null,{title:data.get('title'),material:data.get('material'),notes:data.getAll('note')});
+    const fields={notes:data.getAll('note'),deviations:{...currentSheet.options.deviations}};
+    for (const k of ['title','material','organization','revision','designer','date']) fields[k]=data.get(k);
+    for (const anchor of currentSheet.anchors) {
+      const pair=data.getAll(anchor.key);
+      if (pair.every(v=>v==='')) { delete fields.deviations[anchor.key];continue; }
+      if (pair.length!==2 || pair.includes('') || !(Number(pair[0])<Number(pair[1]))) {
+        const field=form.querySelector('[name="'+anchor.key+'"]');
+        field.setCustomValidity('上下偏差必须同时填写，下偏差须小于上偏差。');
+        field.reportValidity();return;
+      }
+      fields.deviations[anchor.key]=pair.map(Number);
+    }
+    refresh(null,fields);
   };
-  refresh(result.drawing);
+  refresh(result.drawing?.drafting ? result.drawing : null);
 }

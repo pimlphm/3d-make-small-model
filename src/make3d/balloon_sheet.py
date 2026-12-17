@@ -53,7 +53,7 @@ def _leader(item, axes):
         value = num(item["nominal"]) if item.get("nominal") is not None else item.get("label", "")
         text = ("Ø" if anchor.get("diameter") else "") + value
         # Parameter table values use 3.6 mm type, projected dimensions 2.95 mm.
-        height = min(3.6, item["spacing"]*.57) if item.get("table") else 2.95
+        height = min(3.6, item["spacing"]*.57) if item.get("table") else 3.5
         w, h = height*.5*_width(text)+.7, height*.5+.775
         if anchor.get("vertical"):
             w, h = h, w

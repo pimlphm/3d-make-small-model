@@ -88,6 +88,10 @@ export function inspectionPanel(root, doc, toggle) {
         field.setAttribute('aria-label','气泡 '+f.id+' '+({actual:'实测',lower:'下限',upper:'上限',tool:'检具',remark:'备注'})[key]);
         if (numeric) {field.type='number';field.step='any';field.min=f.unit==='°' ? -3600 : 0;field.max=f.unit==='°' ? 3600 : 1e8;}
         else field.maxLength = key==='remark' ? 160 : 80;
+        if (f.drawing_limits && (key==='lower' || key==='upper')) {
+          field.readOnly=true;
+          field.title='源自图纸尺寸偏差，请在工程图内修改';
+        }
         field.value = f[key] ?? '';
         row.insertCell().append(field);
         return field;

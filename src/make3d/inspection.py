@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from .balloon_sheet import place_balloons, render_balloons
 from .drawing_sheet import _width, num
+from .drafting import limits
 
 _LOCK = RLock()
 HEADER = "图号,实体,零件名称,图版,气泡号,类型,检验特性,单位,公称值,下限,上限,实测值,状态,检具,备注,批次,检验员,记录时间,AI或规则建议,复核提示".split(",")
@@ -25,9 +26,15 @@ def characteristics(sheet):
     """Use the actual rendered dimension and note positions, never OCR of the preview."""
     features = []
     for i, (value, anchor) in enumerate(zip(sheet["dimensions_mm"], sheet["anchors"], strict=True), 1):
-        features.append(_feature(i, "dimension", anchor["label"], anchor["x"], anchor["y"], float(num(value))))
+        f = _feature(i, "dimension", anchor["label"], anchor["x"], anchor["y"], float(num(value)))
+        if anchor.get("tolerance"):
+            lo, hi = limits(value, anchor["tolerance"])
+            f.update(lower=lo, upper=hi, drawing_limits=True, status="待检")
+        features.append(f)
     for i, line in enumerate(sheet["options"]["notes"]):
-        features.append(_feature(len(features)+1, "note", line, 26+min(211, 3.65*_width(line)), 251.2+9.8*i))
+        anchor = sheet.get("note_anchors", [])
+        x,y = (anchor[i]["x"], anchor[i]["y"]) if anchor else (26+min(211, 3.65*_width(line)), 251.2+9.8*i)
+        features.append(_feature(len(features)+1, "note", line, x, y))
     for cell in sheet.get("table_features", []):
         f = _feature(len(features)+1, "dimension", cell["label"], cell["ax"], cell["ay"], cell["nominal"])
         f.update(unit=cell["unit"], table=True, spacing=cell["spacing"])
@@ -61,6 +68,8 @@ def _apply(f, edit):
     if f["kind"] == "dimension":
         for k in ("lower", "upper", "actual"):
             if k in edit:
+                if f.get("drawing_limits") and k in {"lower","upper"} and edit[k] != f[k]:
+                    raise ValueError("检验极限与图纸偏差不符，请修改图纸后重新出图")
                 f[k] = None if edit[k] is None else _number(edit[k], -3600, 3600) if f["unit"] == "°" else _number(edit[k])
         lo, hi, actual = f["lower"], f["upper"], f["actual"]
         if lo is None or hi is None:

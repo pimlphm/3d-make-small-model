@@ -152,6 +152,210 @@ def _rect(a,b,r,s):
     return [[a,r],[b,r],[b,s],[a,s],[a,r]]
 
 
+def _longitudinal(item):
+    """Solid axial members conventionally shown unhatched along their axis."""
+    op=item.get("operation")
+    name=item.get("name","").lower().split("_")
+    return (op in {"bolt_row","nut_row"} or
+            (op in {"cylinder","cylinder_row","box","revolve"} and
+             any(word in name for word in ("shaft","roller","rollers","bolt","pin","key"))))
+
+
+def _keyseat(item,bounds,section):
+    """An enclosed, flat-bottom keyseat milled from +Y across the shaft crown."""
+    cut,=item["cuts"]
+    if cut["operation"]!="box" or any(cut.get("rotation",[])):
+        return None
+    x,y,z=item["position"]
+    r=item["parameters"]["radius"]
+    end=z+item["parameters"]["height"]
+    dx,dy,dz=cut["position"]
+    width,height,length=cut["parameters"]["size"]
+    w=width/2
+    a,b=z+dz-length/2,z+dz+length/2
+    floor=dy-height/2
+    if dx or not (0<w<r and z<a<b<end and dy+height/2>=r):
+        return None
+    lip=math.sqrt(r*r-w*w)
+    if not 0<floor<lip:
+        return None
+    views=_round_views([(z,end,0,r,y,x,True)],bounds,False)
+    views["method"]="analytic-keyseat"
+    def outline(depth):
+        return [[z,y-r],[end,y-r],[end,y+r],[b,y+r],[b,y+depth],
+                [a,y+depth],[a,y+r],[z,y+r],[z,y-r]]
+    views["front"]["visible"]=[outline(lip)]
+    views["front"]["hidden"]=[[[a,y+lip],[a,y+floor],[b,y+floor],[b,y+lip]]]
+    views["top"]["visible"].append(_rect(a,b,x-w,x+w))
+    views["end"]["hidden"]=[[[-x-w,y+lip],[-x-w,y+floor],[-x+w,y+floor],[-x+w,y+lip]]]
+    if section:
+        views["section"]=dict(_frame(bounds,"front"),plane_x_mm=x,visible=[outline(floor)])
+    return views
+
+
+def _crossings(edges,u):
+    """Coordinates on a polygon at a station, including both ends of a step."""
+    for (a,b),(c,d) in edges:
+        if u==a:
+            yield b
+        if u==c:
+            yield d
+        if min(a,c)<u<max(a,c):
+            yield b+(d-b)*(u-a)/(c-a)
+
+
+def _axial_holes(item,profile):
+    """Accept only disjoint through bores between two parallel radial faces."""
+    holes=[]
+    edges=list(zip(profile,profile[1:]+profile[:1]))
+    for cutter in item.get("cuts",[]):
+        if cutter["operation"] not in ("cylinder","cylinder_row") or any(cutter.get("rotation",[])[:2]):
+            return None
+        p=cutter["parameters"]
+        u,v,w=cutter["position"]
+        r=p["radius"]
+        count=p.get("count",1)
+        for i in range(count):
+            angle=math.tau*i/count+math.radians(cutter.get("rotation",[0,0,0])[2])
+            x=u+p.get("orbit_radius",0)*math.cos(angle)
+            y=v+p.get("orbit_radius",0)*math.sin(angle)
+            rho=math.hypot(x,y)
+            # A bore crossing a shoulder, cone or another bore needs the B-rep mesh.
+            if any(rho-r<=s<=rho+r for s,_ in profile):
+                return None
+            faces=sorted(_crossings(edges,rho))
+            if len(faces)!=2 or w>faces[0] or w+p["height"]<faces[1]:
+                return None
+            if any(b!=d and min(a,c)<rho<max(a,c) for (a,b),(c,d) in edges):
+                return None
+            if any(math.hypot(x-i,y-j)<=r+s for i,j,s,*_ in holes):
+                return None
+            holes.append((x,y,r,*faces))
+    return holes
+
+
+def _meridian(profile,holes,x,y,z,bounds):
+    """Trim planar faces at the actual chords intercepted by the cutting plane."""
+    cut=_frame(bounds,"front")
+    cut["plane_x_mm"]=x
+    span=float(np.ptp(bounds,axis=0).max())
+    edges=[]
+    gaps=defaultdict(list)
+    for dx,dy,r,a,b in holes:
+        if abs(dx)>=r:
+            continue
+        chord=math.sqrt(r*r-dx*dx)
+        low,high=y+dy-chord,y+dy+chord
+        for level in (low,high):
+            edges.append([[z+a,level],[z+b,level]])
+        for station in (a,b):
+            gaps[station].append((low,high))
+    for (r,a),(s,b) in zip(profile,profile[1:]+profile[:1]):
+        if r==s==0:
+            continue
+        for sign in (-1,1):
+            u,v=y+sign*r,y+sign*s
+            if a==b:
+                u,v=sorted((u,v))
+                for low,high in sorted(gaps[a]):
+                    if u<low<high<v:
+                        edges.append([[z+a,u],[z+a,low]])
+                        u=high
+            edges.append([[z+a,u],[z+b,v]])
+    cut["visible"]=_stitch(edges,span*1.e-9)
+    cut["hatch"]=_hatch(cut["visible"],span/55,1)
+    return cut
+
+
+def _turned_part(item,bounds,section):
+    """Use the exact radial profile and axial bore layout of one local Z part."""
+    if any(item.get("rotation",[])):
+        return None
+    op=item.get("operation")
+    p=item.get("parameters",{})
+    if op=="revolve" and p.get("angle")==360:
+        profile=p["profile"]
+    elif op in ("tube","cylinder"):
+        ri,ro=p.get("inner_radius",0),p.get("outer_radius",p.get("radius"))
+        if op=="cylinder":
+            cuts=item.get("cuts",[])
+            if len(cuts)==1 and cuts[0]["operation"]=="box":
+                return _keyseat(item,bounds,section)
+            # An axial drill can define the same bore as a tube profile.
+            # Absorb it before validating any further off-axis holes.
+            for drill in cuts:
+                if drill["operation"]!="cylinder" or any(drill.get("rotation",[])[:2]):
+                    continue
+                dx,dy,dz=drill["position"]
+                tool=drill["parameters"]
+                if dx==dy==0 and dz<=0 and dz+tool["height"]>=p["height"] and tool["radius"]<ro:
+                    ri=tool["radius"]
+                    item=dict(item,cuts=[c for c in cuts if c is not drill])
+                    break
+        profile=[(ri,0),(ro,0),(ro,p["height"]),(ri,p["height"])]
+    else:
+        return None
+    if any(r<0 for r,_ in profile):
+        return None
+    holes=_axial_holes(item,profile)
+    if holes is None:
+        return None
+    x,y,z=item["position"]
+    views={key:_frame(bounds,key) for key in _VIEWS}
+    edges=list(zip(profile,profile[1:]+profile[:1]))
+    reverse=[((a,r),(b,s)) for (r,a),(s,b) in edges]
+    stations=sorted({a for r,a in profile})
+    end=views["end"]
+    for radius in sorted({r for r,_ in profile if r>0}):
+        near=min(a for r,a in profile if r==radius)
+        layer="circles" if near<=min(_crossings(edges,radius)) else "hidden_circles"
+        end[layer].append([-x,y,radius])
+    end["circles"].extend([-(x+dx),y+dy,r] for dx,dy,r,*_ in holes)
+    # Each sharp circular edge projects to a diameter. Only the largest
+    # coincident diameter at a station survives, even at a recessed shoulder.
+    for key,offset,index in (("front",y,1),("top",x,0)):
+        view=views[key]
+        for a in stations:
+            radius=max(r for r,b in profile if b==a)
+            if radius:
+                layer="visible" if radius>=max(_crossings(reverse,a)) else "hidden"
+                view[layer].append([[z+a,offset-radius],[z+a,offset+radius]])
+        # Split a generator only when an overhanging flange conceals part of it.
+        for (a,r),(b,s) in reverse:
+            if a==b or r==s==0:
+                continue
+            if a>b:
+                a,b,r,s=b,a,s,r
+            levels=[t for t in stations if a<=t<=b]
+            def radius_at(t):
+                return r+(s-r)*(t-a)/(b-a)
+            start=a
+            previous=None
+            for left,right in zip(levels,levels[1:]):
+                mid=(left+right)/2
+                layer="visible" if radius_at(mid)>=max(_crossings(reverse,mid))-1e-9 else "hidden"
+                if previous and layer!=previous:
+                    for sign in (-1,1):
+                        view[previous].append([[z+t,offset+sign*radius_at(t)] for t in (start,left)])
+                    start=left
+                previous=layer
+            for sign in (-1,1):
+                view[previous].append([[z+t,offset+sign*radius_at(t)] for t in (start,b)])
+        seen=set()
+        for hole in holes:
+            _,_,r,a,b=hole
+            for sign in (-1,1):
+                level=offset+hole[index]+sign*r
+                token=(round(level,9),a,b)
+                if token not in seen:
+                    view["hidden"].append([[z+a,level],[z+b,level]])
+                    seen.add(token)
+    cut=_meridian(profile,holes,x,y,z,bounds) if section else None
+    if cut and _longitudinal(item) and min(r for r,_ in profile)==0:
+        cut["hatch"]=[]
+    return dict(**views,section=cut,bounds_mm=bounds.tolist(),method="analytic-revolution")
+
+
 def _round_views(solids,bounds,section):
     """Analytic drawing of coaxial straight shafts, disks, collars and tubes."""
     views={key:_frame(bounds,key) for key in _VIEWS}
@@ -187,7 +391,7 @@ def _round_views(solids,bounds,section):
             rings=[_rect(a,b,y0-ro,y0+ro)] if not ri else [
                 _rect(a,b,y0-ro,y0-ri), _rect(a,b,y0+ri,y0+ro)]
             cut["visible"].extend(rings)
-            if not (shaft and not ri and len(solids)>1):
+            if not (shaft and not ri):
                 cut["hatch"].extend(_hatch(rings,pitch,1 if i%2 else -1))
     for r,hidden in sorted(circles.items()):
         views["end"]["hidden_circles" if hidden else "circles"].append([-x0,y0,r])
@@ -589,16 +793,23 @@ class DrawingProjector:
         solids=[]
         for row in items:
             item=self.spec.get(row["group"])
-            if (not item or item.get("cuts") or item["operation"] not in {"cylinder","tube"}
-                    or any(item.get("rotation",[]))):
+            if (not item or item.get("cuts") or item["operation"] not in {"cylinder","tube","cylinder_row"}
+                    or any(item.get("rotation",[])[:2])):
                 return None
             x,y,z=item["position"]
+            p=item["parameters"]
+            if item["operation"]=="cylinder_row":
+                # The named occurrence may be anywhere around the orbit.
+                # Its exact CAD bounds already include the array rotation.
+                lo,hi=np.asarray(row["bounds_mm"],float)
+                if not np.allclose(hi-lo,[2*p["radius"],2*p["radius"],p["height"]],rtol=1e-7):
+                    return None
+                x,y,_=((lo+hi)/2).tolist()
             if solids and (solids[0][4],solids[0][5])!=(y,x):
                 return None
-            p=item["parameters"]
             inner=p.get("inner_radius",0)
             radius=p.get("outer_radius",p.get("radius"))
-            solids.append((z,z+p["height"],inner,radius,y,x,item["name"].endswith("shaft")))
+            solids.append((z,z+p["height"],inner,radius,y,x,_longitudinal(item)))
         return solids
 
     def project(self,node_name=None,*,group=None,section=True):
@@ -615,8 +826,12 @@ class DrawingProjector:
         solids=self._cylinders(items)
         if solids:
             return _round_views(solids,bounds,section)
-        pieces=[self._piece(r["name"]) for r in items]
         item=self.spec.get(items[0]["group"],{}) if len(items)==1 else {}
+        if item and not (self.radial and node_name is None and group is None):
+            turned=_turned_part(item,bounds,section)
+            if turned is not None:
+                return turned
+        pieces=[self._piece(r["name"]) for r in items]
         method="CAD-GLB-feature-edges-depth-tested"
         if (item.get("operation")=="profile_extrude" and not item.get("cuts")
                 and not any(item.get("rotation",[]))):
@@ -640,8 +855,9 @@ class DrawingProjector:
                     continue
                 paths=_section(*piece[:2],x,span*1.e-7)
                 sliced["visible"].extend(paths)
-                if not (len(items)>1 and row["group"].endswith("shaft")
-                        and row.get("operation")=="cylinder"):
+                spec=self.spec.get(row["group"],row)
+                axial=abs((lo[0]+hi[0])/2-x)<span*1e-7
+                if not (axial and _longitudinal(spec)):
                     sliced["hatch"].extend(_hatch(paths,pitch,1 if i%2 else -1))
             if sliced["visible"]:
                 cut=sliced

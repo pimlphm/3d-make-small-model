@@ -102,7 +102,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             try:
                 cached=json.loads((job_root/"drawing.json").read_bytes())
                 paths={k: (output_dir/cached[k].removeprefix("/artifacts/")).resolve() for k in ("dxf","svg")}
-                if all(p.is_relative_to(job_root) and p.is_file() for p in paths.values()):
+                if cached.get("drafting",{}).get("format")=="A3-GB-01" and all(
+                        p.is_relative_to(job_root) and p.is_file() for p in paths.values()):
                     sheet=cached
                     files.update(engineering_dxf=sheet["dxf"],engineering_svg=sheet["svg"])
             except (OSError,TypeError,ValueError,KeyError,AttributeError):
@@ -232,7 +233,8 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                 tmp.write_text(json.dumps(choices, ensure_ascii=False), encoding="utf8")
                 tmp.replace(choices_path)
         base="/artifacts/"+out.relative_to(output_dir).as_posix()+"/sheet."
-        return {**meta,"dxf":base+"dxf","svg":base+"svg"}
+        return {**meta,"dxf":base+"dxf","svg":base+"svg",
+                "review_url":"/artifacts/"+(out/"drafting.json").relative_to(output_dir).as_posix()}
 
     def run(identifier, function):
         update(identifier, status="running")

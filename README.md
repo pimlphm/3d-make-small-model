@@ -2,7 +2,9 @@
 
 从草图、轴系 DXF 或机型库生成三维装配和可编辑二维工程图。工作台自动建立轴系有限元模型，提供临界转速、非平衡响应和升降速回放。结果用于概念设计与方案核对，不能直接用于投产或确定安全转速。
 
-**[下载 v0.5.0 和单件图册](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.5.0)** · [机型、工程图与计算说明](docs/rotating-machinery.md) · [导入示例](examples/rotors)
+**[下载 v0.6.0 和单件图册](https://github.com/pimlphm/3d-make-small-model/releases/tag/v0.6.0)** · [机型、工程图与计算说明](docs/rotating-machinery.md) · [导入示例](examples/rotors)
+
+**[A3 工程图与出图审查](docs/drafting.md)**　可编辑 DXF、第一角法、断面标记、独立尺寸偏差和锁定的打印比例。打开“出图审查”查看自动检查和待核事项。示例图册含 1,301 张单件图及其气泡图，共 11,962 项检验特性。
 
 **单件图与质检**　选择具体叶片、滚子或螺栓，点“单件图”再点“气泡质检”。图纸、检验记录和报表按装配中的单个实体分开。点击“全部单件图”下载整机的三视图与检验表。[操作方法与限制](docs/inspection.md)
 
