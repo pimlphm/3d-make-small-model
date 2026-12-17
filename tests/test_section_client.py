@@ -17,7 +17,8 @@ def run_module(source):
         root = Path(work)
         (root / "vendor").mkdir()
         (root / "package.json").write_text('{"type":"module"}', encoding="utf-8")
-        for path in ("axial-view.js", "vendor/three.module.js", "vendor/three.core.js"):
+        for path in ("axial-view.js", "section-labels.js", "section-palette.js", "machine-inspector.js",
+                     "vendor/three.module.js", "vendor/three.core.js"):
             shutil.copyfile(STATIC / path, root / path)
         subprocess.run([node, "--input-type=module"], input=source, cwd=root, text=True,
                        encoding="utf-8", check=True, timeout=30)
@@ -67,4 +68,60 @@ assert.deepEqual(longitudinalAxes({parts}),[
     {x:12,y:8,name:'drive_shaft'},{x:-60,y:5,name:'spindle'}]);
 assert.deepEqual(longitudinalAxes({parts:[part('hub',22,47)]}),[{x:22,y:47,name:'hub'}]);
 assert.equal(longitudinalAxes({parts:[]})[0].x,0);
+""")
+
+
+def test_section_members_and_array_instances():
+    run_module("""
+import assert from 'node:assert/strict';
+import {sectionCatalog,bindSections,sectionKey} from './section-palette.js';
+const names=['shaft','bearing_inner_race','bearing_outer_race','front_rollers','pin_01','pin_02','pin_02_123','fan_stator'];
+const spec={parts:names.map(name=>({name}))};
+const dynamics={motion_groups:{shaft:{beam:true},bearing_inner_race:{shaft:0}},
+    rotor_parts:{unresolved_count:0}};
+const machine={components:[{id:'pin_01',label:'支板'},{id:'pin_02',label:'支板'}]};
+const {resolve}=sectionCatalog(spec,dynamics,machine);
+const entries=['shaft','bearing_inner_race','bearing_outer_race','front_rollers_000','front_rollers_001',
+   'pin_01','pin_02','pin_02_123','fan_stator_012'].map(name=>({names:[name]}));
+bindSections(entries,spec,dynamics,machine);
+const [shaft,inner,outer,ball,ball2,pin,pin2,exact,vane]=entries;
+assert.equal(inner.section.role,'rotating');
+assert.equal(outer.section.role,'stationary');
+assert.equal(ball.section.role,'rolling');
+assert.equal(shaft.section.family.slope,-outer.section.family.slope);
+assert.equal(new Set([inner,outer,ball].map(e=>e.section.fill)).size,3);
+assert.equal(ball.section,ball2.section);
+assert.match(ball.sectionTitle,/第 1 件/);
+assert.match(ball2.sectionTitle,/第 2 件/);
+assert.equal(pin.section.name,pin2.section.name);
+assert.notEqual(pin.section.code,pin2.section.code);
+assert.equal(exact.section.key,'pin_02_123');
+assert.equal(vane.section.name,'风扇导叶');
+assert.equal(sectionKey(entries).length,3);
+for (const e of entries)assert.deepEqual(e.section,resolve(e.names));
+assert.equal(resolve(['foreign']).role,'unknown');
+const preview=sectionCatalog(spec,null,{components:[{id:'shaft',role:'rotating'}]});
+assert.equal(preview.resolve(['shaft']).role,'rotating');
+assert.equal(preview.resolve(['pin_01']).role,'unknown');
+assert.equal(preview.resolve(['shaft']).code,shaft.section.code);
+""")
+
+
+def test_leader_anchor_is_on_visible_material_not_in_bore():
+    run_module("""
+import assert from 'node:assert/strict';
+import {faceAnchor} from './section-labels.js';
+const ring={box:{min:{x:0,y:-10},max:{x:10,y:10}},
+    loops:[[[0,-10],[10,-10],[10,10],[0,10]],[[1,-9],[9,-9],[9,9],[1,9]]],
+    ranges:[[-10,10],[-9,9]]};
+const view={left:-10,right:20,top:10,bottom:-10};
+for(const side of [1,-1]) {
+    const tip=faceAnchor(ring,side,view);
+    assert.ok(tip.y*side>0);
+    assert.ok(tip.x>0 && tip.x<1 || tip.x>9 && tip.x<10);
+}
+assert.equal(faceAnchor(ring,-1,{...view,bottom:0}),undefined);
+assert.equal(faceAnchor(ring,-1,{left:3,right:7,bottom:-6,top:-2}),undefined);
+const tip=faceAnchor(ring,-1,{...view,left:8,right:9.5},true);
+assert.ok(tip.x>9 && tip.x<9.5);
 """)

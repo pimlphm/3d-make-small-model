@@ -30,6 +30,7 @@ const faults=mountFaults({
 });
 let conceptRecipe;
 import {axialViewer} from './axial-view.js';
+import {bindSections,sectionKey,showSectionTip} from './section-palette.js';
 import {rotorMotion} from './rotor-motion.js';
 import {mountStudies} from './rotor-studies.js';
 const studies = mountStudies($('rotor-studies'));
@@ -438,7 +439,7 @@ async function showResult(result, jobId, version) {
   }
   $('extra-downloads').hidden = !otherDownloads.childElementCount;
   if (displayReady && previewGLB===result.files.glb) {
-    setMotionModel(result.dynamics,result.spec);
+    setMotionModel(result.dynamics,result.spec,result.machine);
   } else if (result.files.glb) {
     try { await displayModel(result.files.glb,result.structure_graph || {},result.dynamics,result.spec,result.machine); }
     catch (error) {
@@ -707,7 +708,71 @@ async function initViewer() {
   renderer.domElement.addEventListener('webglcontextrestored', invalidate);
   const clips = [new THREE.Plane(new THREE.Vector3(0,-1,0),0), new THREE.Plane(new THREE.Vector3(0,0,-1),0)];
   const noClip = [], sideClip = [clips[1]];
+  function paint(entry,colored) {
+    for(const mat of [].concat(entry.mesh.material)) {
+      if(mat.color) {
+        if(colored) {
+          if(!mat.sectionBase)mat.sectionBase=mat.color.clone();
+          mat.color.set(entry.section.surface);
+        } else if(mat.sectionBase) {
+          mat.color.copy(mat.sectionBase);
+          delete mat.sectionBase;
+        }
+      }
+      if(mat.emissive) {
+        mat.emissive.set(colored?entry.section.surface:entry.marked?0x195e76:0);
+        mat.emissiveIntensity=colored?(entry.marked ? .36 : .09):.5;
+      }
+    }
+  }
+  // Test the same clipping planes as the renderer. Suppress picking during
+  // orbit and playback, and only intersect once the pointer has settled.
+  const shellRay=new THREE.Raycaster(), tip=$('section-part');
+  let pickTimer;
+  function cancelPick(){clearTimeout(pickTimer);tip.hidden=true;}
+  renderer.domElement.addEventListener('pointerleave',cancelPick);
+  controls.addEventListener('change',cancelPick);
+  renderer.domElement.addEventListener('pointermove',e=>{
+    if(!$('cutaway').checked || axial.active)return;
+    cancelPick();
+    if(e.buttons || playing || faults.playing)return;
+    const {offsetX:x,offsetY:y}=e;
+    pickTimer=setTimeout(()=>{
+      if(!root || !$('cutaway').checked || axial.active || playing || faults.playing)return;
+      const w=host.clientWidth,h=host.clientHeight;
+      shellRay.setFromCamera({x:2*x/w-1,y:1-2*y/h},camera);
+      let distance=Infinity,part;
+      for(const e of meshEntries) {
+        if(!e.mesh.visible)continue;
+        for(const hit of shellRay.intersectObject(e.mesh,false)) {
+          if(hit.distance>=distance)break;
+          const mat=Array.isArray(e.mesh.material)?e.mesh.material[hit.face.materialIndex]:e.mesh.material;
+          const planes=mat.clippingPlanes;
+          if(planes?.length) {
+            const behind=p=>p.distanceToPoint(hit.point)<0;
+            if(mat.clipIntersection?planes.every(behind):planes.some(behind))continue;
+          }
+          part=e;distance=hit.distance;break;
+        }
+      }
+      showSectionTip(tip,part,x,y,w);
+    },80);
+  });
+  function paintAssembly() {
+    cancelPick();
+    const shellCut=$('cutaway').checked&&!axial.active;
+    const key=$('cutaway-key');
+    key.hidden=!shellCut;
+    if(shellCut) key.replaceChildren(...sectionKey(meshEntries.filter(e=>e.mesh.visible)).map(f=>{
+      const label=document.createElement('span');
+      label.textContent=f.title;label.style.color=f.ink;label.style.borderColor=f.fill;
+      return label;
+    }));
+    for(const e of meshEntries)paint(e,axial.active||shellCut);
+    invalidate();
+  }
   const applyCutaway = () => {
+    paintAssembly();
     invalidate();
     const section = $('cutaway').checked, side = view === 'side';
     for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
@@ -788,23 +853,16 @@ async function initViewer() {
     controls.target.copy(target); controls.minDistance = span * .002; controls.maxDistance = size * 12; controls.update();
   };
   // Filter actual GLB occurrences. No change to the geometry or solution.
-  pathView = (kind,route,model,spec,title)=>{
+  pathView = (kind,route,spec)=>{
     if(!root || !spec)return;
-    const groups=new Set(spec.parts.map(p=>p.name));
     const scope=new Set(route.groups);
-    const rotating=new Set(Object.keys(model?.motion_groups||{}));
-    if(!rotating.size) for(const k of route.groups) {
-      rotating.add(k);
-      if(k.endsWith('_inner_race'))break;
-    }
-    const visible=[], lit=[];
+    const visible=[];
     for(const e of meshEntries) {
-      const k=e.names.map(n=>groups.has(n)?n:n.replace(/_\d{3,}$/,'')).find(n=>groups.has(n));
-      const match=kind==='all' || (kind==='rotor'?rotating.has(k):
-        kind==='fixed'?k && !rotating.has(k):kind==='path'?scope.has(k):k===kind);
-      e.pathLabel=match && kind==='path' && k!==route.groups[0]?title(k):null;
+      const k=e.section.key;
+      const role=e.section.role;
+      const match=kind==='all' || (kind==='rotor'?role==='rotating':
+        kind==='fixed'?role==='stationary'||role==='rolling':kind==='path'?scope.has(k):k===kind);
       if(match) visible.push(e);
-      if(match && kind==='path' && !rotating.has(k))lit.push(...e.names.slice(0,1));
     }
     if(!visible.length){pathPanel.mark('all');return;}
     if(axial.active)changeView('exterior');
@@ -820,7 +878,7 @@ async function initViewer() {
     isolated=kind!=='all';jointFocus=false;
     $('restore-assembly').hidden=!isolated;
     if(responseOverlay)responseOverlay.group.visible=!isolated;
-    highlightModel(lit,true);
+    highlightModel([],true);
     changeView(kind==='path'||kind==='fixed'?'section':'exterior');
     if(kind==='path')axial.focusPath(route);
     host.dataset.scope=kind;
@@ -877,6 +935,7 @@ async function initViewer() {
         $('transient-view-legend').hidden=true;
       }
       axial.enter(preset==='section'?'full':'half',root,meshEntries,modelSpec,size);
+      paintAssembly();
       return;
     }
     axial.leave(); controls.enabled=true; grid.visible=!isolated;
@@ -988,7 +1047,10 @@ async function initViewer() {
     $('transient-view-caption').textContent = `计算轴线 ×${factor.toLocaleString('zh-CN')} · ${frame.time_s.toFixed(3)} s · ${Math.round(frame.rpm)} rpm${probeLabel}`;
     $('transient-view-legend').hidden = false;
   };
-  setMotionModel=(dynamics,spec)=>{
+  setMotionModel=(dynamics,spec,machine)=>{
+    bindSections(meshEntries,spec,dynamics,machine);
+    paintAssembly();
+    if(axial.active)axial.refresh();
     rotor?.dispose();
     rotor=rotorMotion(THREE,meshEntries,dynamics,spec);
     if(lastResponseFrame && !axial.active)setTransientFrame(lastResponseFrame);
@@ -996,6 +1058,7 @@ async function initViewer() {
   };
   clearViewer = () => {
     delete host.dataset.scope;delete host.dataset.shown;
+    cancelPick();$('cutaway-key').hidden=true;
     axial.reset(); markPreset('exterior'); modelSpec=undefined;
     modelVersion += 1;
     setTransientFrame(null);
@@ -1017,7 +1080,6 @@ async function initViewer() {
     if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
     isolated=false; $('restore-assembly').hidden = true;
     root = gltf.scene;
-    const partTitles = new Map((machine?.components || []).map(c=>[c.id,c.title || c.label]));
     let meshCount = 0;
     root.traverse(obj => { if (obj.isMesh) meshCount++; });
     largeAssembly = meshCount >= 500;
@@ -1060,14 +1122,14 @@ async function initViewer() {
       // Preserve single-material meshes: an array with no geometry groups
       // makes three.js render no triangles for ordinary GLB primitives.
       obj.material=Array.isArray(obj.material) ? obj.material.map(material=>material.clone()) : obj.material.clone();
-      const label = partTitles.get(obj.name) || partTitles.get(obj.name.replace(/_\d{3,}$/, ''));
-      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,names,fullName:hierarchyName,label});
+      meshEntries.push({mesh:obj,position:obj.position.clone(),direction,shell,names,fullName:hierarchyName});
       for (const material of [].concat(obj.material)) {
         material.side = THREE.DoubleSide; material.envMapIntensity = .9;
         // GLTFLoader marks exports without NORMAL as flat; use the normals computed above.
         if (obj.geometry.hasAttribute('normal')) { material.flatShading = false; material.needsUpdate = true; }
       }
     });
+    bindSections(meshEntries,spec,dynamics,machine);
     rotor = rotorMotion(THREE,meshEntries,dynamics,spec);
     grid.scale.setScalar(size); grid.position.copy(center); grid.position.y = box.min.y - size * .02;
     grid.visible = true; controls.enabled = true;
@@ -1099,9 +1161,7 @@ async function initViewer() {
     for (const entry of meshEntries) {
       const active = exact ? entry.names.some(name => selected.has(name)) : names.some(name => entry.fullName.includes(name));
       entry.marked=active;
-      for (const material of [].concat(entry.mesh.material)) {
-        if (material.emissive) {material.emissive.setHex(active ? 0x195e76 : 0x000000);material.emissiveIntensity=.5;}
-      }
+      paint(entry,axial.active||$('cutaway').checked);
     }
     if (axial.active) axial.draw();
   };

@@ -1,16 +1,7 @@
 // The path follows physical occurrences. The drawing selection stays independent.
 const byId=id=>document.getElementById(id);
 const fmt=(x,d=1)=>Number.isFinite(x)?x.toLocaleString('zh-CN',{maximumFractionDigits:d}):'—';
-const caption = (name,labels) => {
-  const label=labels.get(name);
-  if (label) return label;
-  const words=[
-    [/^main_shaft$/,'主轴'],[/high_pressure_shaft/,'高压轴'],[/intermediate_pressure_shaft/,'中压轴'],
-    [/inner_race/,'内圈'],[/roller/,'滚子'],[/outer_race/,'外圈'],[/housing|_support$/,'轴承座'],
-    [/strut/,'承力支板'],[/stator_ring|_hub$/,'支承环'],[/casing|case|cowl|shell/,'机匣'],
-    [/mount|flange/,'安装接口'],[/seat/,'座圈']];
-  return words.find(([pattern])=>pattern.test(name))?.[1]||name;
-};
+import {sectionCatalog,styleTag} from './section-palette.js';
 const node=(tag,cls,text)=>{
   const el=document.createElement(tag);el.className=cls;
   if(text!==undefined)el.textContent=text;
@@ -41,14 +32,14 @@ function diagram(host,paths,model,selected,choose) {
     }
     host.append(lane);
   }
-  host.append(node('small','','蓝线为转轴，竖线为支承，底线表示静止承力结构。轴向按位置排列，径向为示意。'));
+  host.append(node('small','','橙线为转轴，竖线为支承，底线表示静止承力结构。轴向按位置排列，径向为示意。'));
 }
 export function loadPanel(display) {
   const panel=byId('load-panel'), picker=byId('path-station'), links=byId('path-links');
   const modes=byId('path-modes'), contacts=byId('path-contacts'), chart=byId('path-diagram');
-  let paths=[], labels,model,spec,mode='all';
+  let paths=[], catalog,model,spec,mode='all';
   function clear(){
-    paths=[];mode='all';model=spec=undefined;panel.hidden=chart.hidden=true;
+    paths=[];mode='all';catalog=model=spec=undefined;panel.hidden=chart.hidden=true;
     picker.replaceChildren();links.replaceChildren();contacts.replaceChildren();chart.replaceChildren();
   }
   const route=()=>paths[picker.selectedIndex];
@@ -60,7 +51,7 @@ export function loadPanel(display) {
   function view(kind) {
     if(!route())return;
     mark(kind);
-    display(kind,route(),model,spec,k=>caption(k,labels));
+    display(kind,route(),spec);
   }
   function choose(i) {
     picker.selectedIndex=i;
@@ -70,7 +61,7 @@ export function loadPanel(display) {
   function render() {
     const path=route(), index=picker.selectedIndex;
     const checked=paths.filter(p=>p.connected).length;
-    const name=k=>caption(k,labels);
+    const name=k=>catalog.resolve([k]).name;
     links.replaceChildren();contacts.replaceChildren();
     byId('path-force').textContent='Z '+fmt(path.station_mm,2)+' mm'+
       (Number.isFinite(path.reaction_y_n)?'  ·  反力 Y '+fmt(path.reaction_y_n)+' N':'');
@@ -90,7 +81,10 @@ export function loadPanel(display) {
         item.append(node('span','',name(path.groups[i-1])+' → '+name(key)),node('span',ok?'':'path-warn',proof));
         contacts.append(item);
       }
-      const b=node('button','',name(key));b.type='button';b.title=key;b.dataset.group=key;
+      const tag=catalog.resolve([key]);
+      const b=node('button','');b.type='button';b.title=tag.family.title+' · '+key;b.dataset.group=key;
+      b.append(node('span','path-code',tag.code),document.createTextNode(tag.name));
+      styleTag(b,tag);
       b.onclick=()=>view(mode===key?'path':key);
       links.append(b);
     }
@@ -112,7 +106,7 @@ export function loadPanel(display) {
     if(!paths.length)return;
     spec=result.spec;
     model=result.dynamics;
-    labels=new Map((result.machine?.components||[]).map(c=>[c.id,c.title||c.label]));
+    catalog=sectionCatalog(spec,model,result.machine);
     paths.forEach((p,i)=>picker.add(new Option(p.label,String(i))));
     panel.hidden=false;
     render();

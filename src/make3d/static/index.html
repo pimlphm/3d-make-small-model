@@ -74,12 +74,14 @@
         <select id="section-axis" aria-label="剖切轴线"></select>
         <label><input id="section-angle" aria-label="剖切角度" type="number" value="0" step="any">°</label>
         <select id="section-detail" aria-label="局部放大"></select>
+        <button id="section-labels" type="button" aria-pressed="true" title="显示或隐藏部件引线与编号">标注</button>
         <button id="section-box" type="button" aria-pressed="false" title="拖出矩形放大，Esc 取消">框选</button>
         <button id="section-measure" type="button" aria-pressed="false" title="选取剖面轮廓上两点，读数为网格近似值">测距</button>
         <button id="section-out" type="button" aria-label="缩小">−</button>
         <button id="section-zoom" type="button" title="恢复整图">1.0×</button>
         <button id="section-in" type="button" aria-label="放大">＋</button>
       </div>
+      <div id="cutaway-key" hidden></div>
       <output id="section-part" hidden></output>
       <div id="transient-view-legend" hidden><button type="button" id="motion-play">播放</button><span id="transient-view-caption"></span><a href="#transient-workspace">时程</a></div>
     </div>

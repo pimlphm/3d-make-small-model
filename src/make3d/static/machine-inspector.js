@@ -32,8 +32,14 @@ function element(tag, text) {
   return node;
 }
 
-function groupLabel(name) {
-  if (groupNames[name]) return groupNames[name];
+export function groupLabel(name) {
+  if (Object.hasOwn(groupNames,name)) return groupNames[name];
+  const bearing = /^(?:(lp|hp)_)?(front|rear)_(?:bearing_)?(inner_race|outer_race|housing|rollers|mount|strut)(?:_(\d+))?$/.exec(name);
+  if (bearing) {
+    const end = (bearing[1]==='lp'?'低压':bearing[1]==='hp'?'高压':'')+(bearing[2]==='front'?'前':'后');
+    const item = {inner_race:'轴承内圈',outer_race:'轴承外圈',housing:'轴承座',rollers:'滚子',mount:'安装座',strut:'承力支板'};
+    return end+item[bearing[3]]+(bearing[4]!==undefined?Number(bearing[4])+1:'');
+  }
   const stage = /^(compressor|turbine)_(rotor|stator)_(\d+)(_disk)?$/.exec(name);
   if (stage) {
     const body = stage[1] === 'compressor' ? '压气机' : '涡轮';

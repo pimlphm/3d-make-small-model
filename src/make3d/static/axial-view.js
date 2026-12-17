@@ -1,6 +1,8 @@
 // Coordinates in this module are metres. The viewing ray is normal to the
 // longitudinal cut. A pan changes the camera target, never the cutting datum.
 import * as T from './vendor/three.module.js';
+import {sectionKey,showSectionTip} from './section-palette.js';
+import {drawLabels,legend} from './section-labels.js';
 
 const clamp = T.MathUtils.clamp;
 const vector = () => new T.Vector3();
@@ -74,13 +76,13 @@ function sectionFace(entry, matrix, bounds) {
     }
     path.closePath();
   }
-  const name = entry.fullName;
-  const hot = /hpt_|lpt_|turbine|combust|injector|exhaust/.test(name);
-  const shaft = /shaft|spindle/.test(name);
-  const hardware = /bolt|stud|roller|_pin|_key|screw|ball_|_nut/.test(name);
-  const shade = shaft ? '#a3c4d2' : hardware ? '#f3d2a0' : hot ? '#f2dfc7' :
-    /disk|disc|_hub|_rotor|_inner_race/.test(name) ? '#bed3e0' : '#ebf1f5';
-  return {path,box,shade,hardware,loops};
+  const ranges=loops.map(loop=>{
+    let lo=Infinity,hi=-Infinity;
+    for(const [,y] of loop){lo=Math.min(lo,y);hi=Math.max(hi,y);}
+    return [lo,hi];
+  });
+  const hardware = /bolt|stud|roller|_pin|_key|screw|ball_|_nut/.test(entry.fullName);
+  return {path,box,hardware,loops,ranges};
 }
 
 export function longitudinalAxes(spec) {
@@ -125,7 +127,18 @@ export function axialViewer(host, invalidate) {
   const origin = vector(), up = vector(), normal = vector(), span = new T.Box3();
   let items = [], faces = [], axes = [], mode, size, root;
   let cx, cy, scale, baseScale, w, h, ratio, zoom, angle, drag, boxMode = false;
-  const pointers = new Map();
+  const pointers = new Map(), labels=get('section-labels');
+  let key=[], showLabels=true;
+  function refresh() {
+    key=sectionKey(items.map(item=>item.entry));
+    nameTag.hidden=true;
+    draw();invalidate();
+  }
+  labels.onclick=()=>{
+    showLabels=!showLabels;
+    labels.setAttribute('aria-pressed',String(showLabels));
+    draw();
+  };
   const at = (x,y) => [cx+(x-w/2)/scale, cy-(y-h/2)/scale];
   const drawLine = (a,b,c,d) => { ctx.moveTo(a,b); ctx.lineTo(c,d); };
   const inView = b => b.max.x>cx-w/2/scale && b.min.x<cx+w/2/scale &&
@@ -204,50 +217,10 @@ export function axialViewer(host, invalidate) {
     const station=vector().set(0,0,route.station_mm/1000).applyMatrix4(root.matrixWorld).sub(origin);
     const mid=region.getCenter(vector()), dims=region.getSize(vector());
     const half=Math.max(Math.abs(region.min.y),Math.abs(region.max.y));
-    cx=mid.x;cy=-half*.37;
+    cx=mid.x-(w>=510?dims.x*.07:0);cy=-half*.37;
     zoom=clamp(Math.min((w-160)/Math.max(dims.x,half*.6),(h-134)/(half*1.30))/baseScale,1,256);
-    reaction={z:station.x,force:route.reaction_y_n,angle,zoom};
+    reaction={z:station.x,force:route.reaction_y_n,angle};
     project();
-  }
-  function labelSeats(left,datum) {
-    if(w<650 || measuring || mode!=='full' || !reaction || reaction.angle!==angle ||
-       Math.abs(reaction.zoom-zoom)>.01 || boxMode)return;
-    const anchors=new Map();
-    for(const {face,entry} of faces) {
-      if(!entry.pathLabel)continue;
-      for(const loop of face.loops) {
-        let bottom=Infinity,top=-Infinity;
-        for(const [,y] of loop){bottom=Math.min(bottom,y);top=Math.max(top,y);}
-        if(bottom>=0)continue;
-        const mid=(bottom+Math.min(0,top))/2;
-        let x=Infinity;
-        for(let i=0;i<loop.length;i++){
-          const [x0,y0]=loop[i],[x1,y1]=loop[(i+1)%loop.length];
-          if((y0>mid)!==(y1>mid))x=Math.min(x,x0+(x1-x0)*(mid-y0)/(y1-y0));
-        }
-        x=left+x*scale;
-        const y=datum-mid*scale;
-        if(!(x>193 && x<w && y>47 && y<h-48))continue;
-        if(!anchors.has(entry.pathLabel) || anchors.get(entry.pathLabel).y<y)
-          anchors.set(entry.pathLabel,{x,y,label:entry.pathLabel});
-      }
-    }
-    const tags=[...anchors.values()].sort((a,b)=>a.y-b.y);
-    if(!tags.length)return;
-    const x0=Math.max(146,Math.min(...tags.map(t=>t.x))-Math.min(w*.18,208));
-    const gap=Math.min(32,(h-150)/tags.length);
-    let prev=48;
-    ctx.save();ctx.font='500 13px "Microsoft YaHei", sans-serif';ctx.textAlign='right';
-    for(const [i,t] of tags.entries()){
-      const y=Math.max(prev+gap,Math.min(t.y,h-64-gap*(tags.length-i-1)));
-      prev=y;
-      ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x0+21,y);
-      ctx.lineTo(t.x-15,t.y);ctx.lineTo(t.x,t.y);ctx.lineWidth=1;ctx.strokeStyle='#347264';ctx.stroke();
-      ctx.beginPath();ctx.arc(t.x,t.y,2.65,0,Math.PI*2);ctx.fillStyle='#086454';ctx.fill();
-      ctx.fillStyle='#f8fbfcee';ctx.fillRect(x0-137,y-11,132,23);
-      ctx.fillStyle='#173e48';ctx.fillText(t.label,x0-13,y+5,116);
-    }
-    ctx.restore();
   }
   function draw() {
     ctx.setTransform(ratio,0,0,ratio,0,0);
@@ -257,23 +230,28 @@ export function axialViewer(host, invalidate) {
     if (mode==='half') {
       ctx.beginPath(); ctx.rect(0,datum,w,Math.max(0,h-datum)); ctx.clip();
     }
-    for (const {face,entry,odd} of faces) {
-      const {box,path,hardware,shade} = face;
+    for (const {face,entry} of faces) {
+      const {box,path,hardware} = face;
+      const {fill,ink:edge,family}=entry.section;
       if (!inView(box)) continue;
       const x0 = Math.max(0,left+box.min.x*scale), x1 = Math.min(w,left+box.max.x*scale);
       const y0 = Math.max(0,datum-box.max.y*scale), y1 = Math.min(h,datum-box.min.y*scale);
       ctx.save(); ctx.translate(left,datum); ctx.scale(scale,-scale);
-      ctx.fillStyle = entry.marked ? '#7edacc' : shade;
+      ctx.fillStyle = fill;
       ctx.fill(path,'evenodd');
-      if (!hardware && Math.min(x1-x0,y1-y0)>3.2) {
+      if (!hardware && family.slope && Math.min(x1-x0,y1-y0)>3.2) {
         ctx.save(); ctx.clip(path,'evenodd'); ctx.setTransform(ratio,0,0,ratio,0,0);
         ctx.beginPath();
-        const height = y1-y0, step = 9;
+        const height = y1-y0, step = 9, odd=family.slope>0;
         for (let x=x0-height;x<x1;x+=step) drawLine(x,odd?y0:y1,x+height,odd?y1:y0);
-        ctx.strokeStyle = '#344e627e'; ctx.lineWidth = .85; ctx.stroke(); ctx.restore();
+        ctx.strokeStyle = edge+'8c'; ctx.lineWidth = .85; ctx.stroke(); ctx.restore();
       }
-      ctx.lineWidth = Math.min(1.45,.74+zoom*.08)/scale;
-      ctx.lineJoin = 'round'; ctx.strokeStyle = entry.marked ? '#006b5c' : '#1c3448'; ctx.stroke(path);
+      ctx.lineJoin = 'round';
+      if(entry.marked) {
+        ctx.strokeStyle='#fff';ctx.lineWidth=4/scale;ctx.stroke(path);
+      }
+      ctx.lineWidth = (entry.marked?2.3:Math.min(1.45,.74+zoom*.08))/scale;
+      ctx.strokeStyle = edge; ctx.stroke(path);
       ctx.restore();
     }
     ctx.restore();
@@ -295,7 +273,14 @@ export function axialViewer(host, invalidate) {
         ctx.fillStyle='#93410f';ctx.fillText(text,x,ty+3);ctx.restore();
       }
     }
-    labelSeats(left,datum);
+    const tags=showLabels && !measuring && !boxMode ? drawLabels(ctx,faces,{
+      w,h,left,datum,scale,half:mode==='half',chain:!!reaction,zoom,
+      focus:detail.value===''?null:items[+detail.value]?.entry
+    }):[];
+    ink.dataset.labels=tags.length;
+    ink.setAttribute('aria-label','纵剖图 · '+key.map(f=>f.title).join('、')+
+      (tags.length?'。'+tags.map(t=>t.tag.code+' '+t.tag.name).join('，'):''));
+    if(!measuring)legend(ctx,key,w);
     const mm = 83000/scale, p = 10**Math.floor(Math.log10(mm));
     const value = [5,2,1].find(n=>n*p<=mm)*p, pixels = value*scale/1000;
     const x = w-22-pixels, y = h-21;
@@ -341,7 +326,7 @@ export function axialViewer(host, invalidate) {
     ratio = Math.min(window.devicePixelRatio||1,2.5);
     ink.width = Math.round(w*ratio); ink.height = Math.round(h*ratio);
     baseScale = Math.min((w-30)/(span.max.x-span.min.x||size),
-      (h-106)/(2*Math.max(Math.abs(span.min.y),Math.abs(span.max.y))||size));
+      (h-Math.min(h*.4,w<645?222:184))/(2*Math.max(Math.abs(span.min.y),Math.abs(span.max.y))||size));
     if (!(baseScale>0)) baseScale = 1;
     if (reset) fit(); else project();
   }
@@ -365,7 +350,7 @@ export function axialViewer(host, invalidate) {
       span.union(bounds);
       if (bounds.min.z>=0 || bounds.max.z<=0) continue;
       const face = sectionFace(entry,local,bounds);
-      if (face) faces.push({entry,face,odd:faces.length%2});
+      if (face) faces.push({entry,face});
     }
     ink.dataset.faces = faces.length;
     ink.dataset.angle = angle;
@@ -396,6 +381,7 @@ export function axialViewer(host, invalidate) {
       }}));
       return {entry,world,materials,bounds:new T.Box3()};
     });
+    key=sectionKey(items.map(item=>item.entry));
     axes = longitudinalAxes(spec);
     if (entries.length>items.length) {
       const v = items.map(i=>i.world.getCenter(vector()));
@@ -430,7 +416,7 @@ export function axialViewer(host, invalidate) {
     }
     clearMeasure();
     reaction=undefined; mode = root = drag = undefined; pointers.clear(); toggleBox(false);
-    items = []; faces = []; axes = []; nameTag.hidden = true;
+    items = []; faces = []; axes = []; key=[]; nameTag.hidden = true;
     host.classList.remove('axial-active'); ink.width=ink.height=1;
   }
 
@@ -466,10 +452,11 @@ export function axialViewer(host, invalidate) {
     detail.value=''; project();
   }
   function toggleBox(active) {
-    if (active && measuring) {clearMeasure();draw();}
+    if (active && measuring) clearMeasure();
     boxMode = active;
     boxButton.setAttribute('aria-pressed',String(active));
     ink.classList.toggle('boxing',active);
+    if(mode)draw();
   }
   axisControl.onchange = ()=>{ cut(angle); clip(); };
   angleControl.onchange = ()=>{ cut(angleControl.valueAsNumber||0); clip(); };
@@ -512,6 +499,23 @@ export function axialViewer(host, invalidate) {
     nameTag.hidden=true;
   };
   const gap = ()=>Math.hypot(...[...pointers.values()].reduce((p,q)=>[p[0]-q[0],p[1]-q[1]]));
+  // The uncut half and the back wall of a cut-out are shaded GLB surfaces.
+  // Cull in the section plane before raycasting, then reject clipped triangles.
+  const ray=new T.Raycaster();
+  function surfaceAt(a,b,x,y) {
+    ray.setFromCamera({x:2*x/w-1,y:1-2*y/h},camera);
+    let distance=Infinity,part;
+    const clipped=mode!=='half'||b<0;
+    for(const {entry,bounds:{min,max}} of items) {
+      if(!entry.mesh.visible || a<min.x || a>max.x || b<min.y || b>max.y) continue;
+      for(const hit of ray.intersectObject(entry.mesh,false)) {
+        if(hit.distance>=distance)break;
+        if(clipped && hit.point.clone().sub(origin).dot(normal)>1e-9)continue;
+        part=entry;distance=hit.distance;break;
+      }
+    }
+    return part;
+  }
   ink.onpointermove = e=>{
     const [x,y] = point(e);
     if (!drag || !pointers.has(e.pointerId)) {
@@ -523,13 +527,13 @@ export function axialViewer(host, invalidate) {
         for (let i=faces.length-1;i>=0;i--) {
           const {face,entry} = faces[i];
           if (face.box.containsPoint({x:a,y:b}) && ctx.isPointInPath(face.path,a,b,'evenodd')) {
-            part=entry.label ? entry.label+'  ·  '+entry.names[0] : entry.names[0]; break;
+            part=entry;break;
           }
         }
         ctx.restore();
       }
-      nameTag.hidden=!part;
-      if (part) nameTag.textContent=part;
+      if(!part && !boxMode)part=surfaceAt(a,b,x,y);
+      showSectionTip(nameTag,part,x,y,w);
       return;
     }
     const pinch = pointers.size===2, before = pinch && gap();
@@ -573,7 +577,8 @@ export function axialViewer(host, invalidate) {
   };
   return {
     enter, leave, fit, resize, camera, draw, focusPath, get active(){return !!mode;},
-    reset(){ leave(); expand(false); },
+    refresh,
+    reset(){ leave(); expand(false);showLabels=true;labels.setAttribute('aria-pressed','true'); },
     capture(canvas) {
       const output=document.createElement('canvas');
       output.width=ink.width; output.height=ink.height;
