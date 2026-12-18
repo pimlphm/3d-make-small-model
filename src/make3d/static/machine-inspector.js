@@ -91,7 +91,7 @@ function evidenceFor(result) {
   const raw = [machine.evidence, machine.observations].flat();
   const evidence = raw.map(item => typeof item === 'string' ? item : item?.observation || item?.text || item?.evidence).filter(Boolean);
   if (machine.summary) evidence.unshift(machine.summary);
-  const basisName = { annotation: '图上标注', template: '概念模板', dxf:'DXF 图纸', silhouette:'轮廓比例', specified:'指定全长', inferred:'轮廓推断' };
+  const basisName = { 'estimated-aspect-ratio':'按图像比例估计','estimated-visible-rows':'按叶排间距估计',annotation: '图上标注', template: '概念模板', dxf:'DXF 图纸', silhouette:'轮廓比例', specified:'指定全长', inferred:'轮廓推断' };
   const record = (values, basis, labels, unit = '') => {
     for (const [key, label] of Object.entries(labels)) {
       const value = values?.[key];

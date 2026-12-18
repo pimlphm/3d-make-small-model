@@ -368,7 +368,9 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
             update(identifier, status="complete", message=message, result=result, preview=None,
                    total_seconds=round(time.monotonic()-started,3))
             schedule_analyses(identifier,result)
-            if signature and result["files"].get("glb") and (result.get("dynamics") or {}).get("status") == "complete":
+            if (signature and result["files"].get("glb") and
+                    (result.get("dynamics") or {}).get("status") == "complete" and
+                    not (result.get("metrics") or {}).get("depth_unresolved")):
                 with lock:
                     recent_inputs[signature]=identifier
         except Exception as error:
@@ -731,7 +733,9 @@ def create_studio(output_dir, port=8768, *, endpoint=None, model=DEFAULT_MODEL):
                             result=public_result(draft)
                             if result["files"].get("glb"):
                                 update(identifier,preview={"glb":result["files"]["glb"],"spec":draft.get("spec"),
-                                                           "type":draft.get("preview_type")})
+                                                           "type":draft.get("preview_type"),
+                                                           "machine":{k:draft["machine"][k] for k in ("reference_view","components","family_label")
+                                                                      if k in (draft.get("machine") or {})}})
                         options=dict(interactive=True, family=family, detailed=detailed, bare_shaft=bare_shaft,
                                      on_preview=preview) if workflow=="auto" else {}
                         function = lambda progress: build_sketch(image_path, prompt, job_dir, progress=progress,

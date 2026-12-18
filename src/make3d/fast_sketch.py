@@ -60,7 +60,7 @@ def _complexity(path):
     count = int((np.bincount(regions.ravel())[1:] > 10).sum())-1
     variation = np.std(plane)
     shaded = np.mean((plane>lo+(hi-lo)*.20)&(plane<lo+(hi-lo)*.82))
-    return bool(count>=12 or (shaded>.20 and variation>17)), float((np.ptp(x)+1)/(np.ptp(y)+1))
+    return bool(count>=3 or (shaded>.20 and variation>17)), float((np.ptp(x)+1)/(np.ptp(y)+1))
 
 
 def inferred_axial_recipe(path):
@@ -136,7 +136,9 @@ def _direct(path,out,progress,bare_shaft=False):
                              **({"bare_shaft":bare_shaft} if trace is trace_shaft_profile else {}))
         except (ArithmeticError, ValueError, RuntimeError, IndexError):
             continue
-    return try_hand_profile(path,out,progress=progress)
+    from .universal_sketch import try_universal_sketch
+    volume=try_universal_sketch(path,Path(out)/"volume",progress=progress,volume_only=True)
+    return volume or try_hand_profile(path,out,progress=progress)
 
 
 def _family_from_view(path, out, family, ratio, progress, features):
@@ -173,7 +175,7 @@ def _family_from_view(path, out, family, ratio, progress, features):
 
 def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model=DEFAULT_MODEL,
                        family=None,detailed=False,on_preview=None,bare_shaft=False):
-    """Trace known geometry first, then run independent vision and profile work together."""
+    """Prefer structural evidence. Never equate a vision failure with a flat part."""
     from .axial_sketch import classify_sketch, build_auto_sketch
     from .rotating_machines import MACHINE_FAMILIES
     from .machine_sketch import build_rotating_sketch
@@ -182,35 +184,53 @@ def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model
     notify=progress or (lambda msg:None)
     out=Path(out).resolve()
     out.mkdir(parents=True,exist_ok=True)
+    from .reference_view import inspect_view, label_route, turbine_parameters, supported_axial_view
+    from .sketch_labels import read_labels
     stage=[]
+    view=inspect_view(image_path)
+    evidence=[]
+    supplied=bool(family)
+    detailed=bool(detailed or prompt.strip())
     def finish(result):
         target=out/"sketch-receipt.json"
         result.update(status="complete",receipt=str(target))
         result.setdefault("metrics",{}).update(geometry_seconds=round(perf_counter()-started,4),
-                                              routing=stage)
+                                              routing=stage,view_evidence=view)
         target.write_text(json.dumps(result,ensure_ascii=False,allow_nan=False,indent=2),encoding="utf8")
         return result
 
     complex_view,ratio=_complexity(image_path)
-    budget=115 if detailed or prompt.strip() else 16
-    if not family and not detailed and not prompt.strip():
-        notify("拟合轴肩、叶排与手绘轮廓")
-        with sketch_window(budget):
-            try:
-                axial=inferred_axial_recipe(image_path) if complex_view and ratio and ratio>1.25 else None
-                if axial:
-                    stage.append("bilateral-rows")
-                    return finish(_axial_model(image_path,out,axial,notify,on_preview))
-                direct=_direct(image_path,out,notify,bare_shaft)
-            except Exception as exc:
-                stage.append("profile:"+type(exc).__name__)
-            else:
-                if direct:
-                    stage.append("profile")
-                    return finish(direct)
+    # The CPU runtime can take well over 16 seconds just to map the weights.
+    # Geometry and local label recognition need no model warm-up.
+    budget=210 if detailed else 135
+    if not family and (view["rendered"] or view["assembly"] or (complex_view and view["body"])):
+        notify("检查机型标注、叶排和主体比例")
+        labels=read_labels(image_path)
+        labeled=label_route(labels,view)
+        if labeled:
+            kind,evidence=labeled
+            if kind in MACHINE_FAMILIES:
+                family=kind
+                stage.append("labels:"+kind)
+        view["label_support"]=evidence
+    if not family and not detailed and not view["rendered"]:
+        notify("拟合轴肩、端面与空间棱线")
+        try:
+            axial=inferred_axial_recipe(image_path) if complex_view and ratio and ratio>1.25 else None
+            if axial:
+                stage.append("bilateral-rows")
+                return finish(_axial_model(image_path,out,axial,notify,on_preview))
+            direct=_direct(image_path,out,notify,bare_shaft)
+        except Exception as exc:
+            stage.append("profile:"+type(exc).__name__)
+        else:
+            if direct:
+                stage.append("profile")
+                return finish(direct)
+
     def select():
         with sketch_window(budget):
-            return classify_sketch(image_path,prompt,endpoint=endpoint,model=model)
+            return classify_sketch(image_path,prompt,endpoint=endpoint,model=model,compact=not detailed)
     def fallback():
         try:
             return try_universal_sketch(image_path,out/"outline",progress=notify)
@@ -219,9 +239,9 @@ def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model
             return None
 
     draft=decision=None
-    wants_vision=bool(complex_view or detailed or prompt.strip())
+    spatial=view["rendered"] or view["assembly"]
     options=dict(endpoint=endpoint,model=model,progress=notify)
-    if not family and not wants_vision:
+    if not family and not (complex_view or spatial or detailed):
         draft=fallback()
         if draft:
             stage.append("outline")
@@ -229,48 +249,79 @@ def interactive_sketch(image_path,prompt,out,*,progress=None,endpoint=None,model
     if not family:
         with ThreadPoolExecutor(max_workers=1,thread_name_prefix="local-sketch-route") as pool:
             recognition=pool.submit(select)
-            draft=draft or fallback()
-            if draft and on_preview:
-                on_preview(draft)
-            notify("核对草图机型与可辨认的部件")
+            # A draft cut from a shaded image may be the base, text or shadow.
+            # Never show it as a preview of the assembly.
+            if not spatial:
+                draft=draft or fallback()
+                if draft and on_preview:
+                    on_preview(draft)
+            notify("本机视觉模型正在核对立体构型")
             try:
                 decision=recognition.result()
                 stage.append("vision:"+decision[0]["workflow"])
             except Exception as exc:
                 stage.append("vision:"+type(exc).__name__)
-    features=[]
-    if decision:
+                if "timed out" in str(exc).lower() or isinstance(exc,TimeoutError):
+                    stage.append("vision:timeout")
+    if (not family and not detailed and supported_axial_view(view)
+            and decision and decision[0]["workflow"]=="axial_assembly"):
+        # A provisional engine-family inference on a pedestal. Do not
+        # overwrite a more specific family, an explicit choice or a plate.
+        family="industrial_gas_turbine"
+        evidence=["长轴、周期性叶排与下方分离的承台，机型为推测"]
+        stage.append("grounded-axial-candidate")
+    elif decision:
         kind=decision[0]["workflow"]
         if kind in MACHINE_FAMILIES:
             family=kind
-            features=decision[0]["observed_features"]
+            evidence=decision[0]["observed_features"]
     if family:
-        try:
-            with sketch_window(max(.1,budget-(perf_counter()-started))):
-                result=build_rotating_sketch(image_path,prompt,out,family=family,**options)
-        except Exception as exc:
-            stage.append("recipe:"+type(exc).__name__)
+        reference=turbine_parameters(view) if family=="industrial_gas_turbine" else None
+        if reference and not detailed:
+            from .turbine_reference import build_turbine_reference
+            if view.get("rows"):
+                evidence=[*evidence,"轴向检测到重复纹理，按可见间距估算压气机级数"]
+            if not evidence:
+                evidence=["用户指定工业燃气轮机" if supplied else "本机视觉模型判为工业燃气轮机"]
+            stage.append("industrial-assembly")
+            result=build_turbine_reference(image_path,out,features=evidence,progress=notify,
+                                           on_preview=on_preview,**reference)
+        else:
             try:
-                result=_family_from_view(image_path,out,family,ratio,notify,features)
-            except Exception as err:
-                stage.append("family:"+type(err).__name__)
-                result=None
-        if result:
-            if decision:
-                result["workflow_selection"]={"decision":decision[0],"metrics":decision[1]}
-            return finish(result)
-    elif decision and (not draft or detailed or prompt.strip() or
-                       decision[0]["workflow"] in {"axial_assembly","gas_turbine_rotor"}):
+                with sketch_window(max(.1,budget-(perf_counter()-started))):
+                    result=build_rotating_sketch(image_path,prompt,out,family=family,reference=reference,
+                                                 on_preview=on_preview,**options)
+            except Exception as exc:
+                stage.append("recipe:"+type(exc).__name__)
+                if reference:
+                    from .turbine_reference import build_turbine_reference
+                    result=build_turbine_reference(image_path,out,features=evidence,progress=notify,
+                                                   on_preview=on_preview,**reference)
+                else:
+                    result=_family_from_view(image_path,out,family,view.get("body_ratio",ratio),notify,evidence)
+        if decision:
+            result["workflow_selection"]={"decision":decision[0],"metrics":decision[1]}
+        return finish(result)
+    if decision and (kind!="hand_profile" or detailed):
         try:
             with sketch_window(max(.1,budget-(perf_counter()-started))):
-                result=build_auto_sketch(image_path,prompt,out,selection=decision,vision_only=True,bare_shaft=bare_shaft,**options)
+                if not detailed and kind=="cad":
+                    from .spatial_sketch import build_spatial_sketch
+                    result=build_spatial_sketch(image_path,out,**options)
+                    result["workflow_selection"]={"decision":decision[0],"metrics":decision[1]}
+                else:
+                    result=build_auto_sketch(image_path,prompt,out,selection=decision,vision_only=True,
+                                             bare_shaft=bare_shaft,**options)
             return finish(result)
         except Exception as exc:
             stage.append("detail:"+type(exc).__name__)
     draft=draft or fallback()
     if not draft:
         raise ValueError("未能构建有效实体。请保留可见的主体轮廓，避免全白、遮挡或仅含文字的图。")
+    planar=draft.get("metrics",{}).get("recovery",{}).get("volume_mode")=="planar"
+    if planar and (spatial or detailed or not decision or kind!="hand_profile"):
+        stage.append("unresolved-depth")
+        draft["metrics"].update(depth_unresolved=True,
+            interpretation="未能可靠判定空间结构，仅保留轮廓草模。孔和厚度待核实。")
     stage.append("outline")
-    if family or detailed or prompt.strip():
-        draft["metrics"]["interpretation"]="未能验证装配推断，已保留能从原图拟合的实体。"
     return finish(draft)

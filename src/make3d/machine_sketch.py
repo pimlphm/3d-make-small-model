@@ -50,7 +50,8 @@ def build_machine_template(family, out, *, progress=None):
     return result
 
 
-def build_rotating_sketch(image_path, prompt, out, *, family, progress=None, endpoint=None, model=DEFAULT_MODEL, seed=0):
+def build_rotating_sketch(image_path, prompt, out, *, family, progress=None, endpoint=None, model=DEFAULT_MODEL,
+                          seed=0, reference=None, on_preview=None):
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     notify = progress or (lambda message: None)
@@ -85,6 +86,12 @@ def build_rotating_sketch(image_path, prompt, out, *, family, progress=None, end
             raise ValueError("未能可靠提取该草图的参数。请使用更清楚的轮廓和尺寸标注。")
 
         notify("正在按机械类别构建独立实体、检查装配并导出单件 STEP")
+        if family=="industrial_gas_turbine" and reference is not None:
+            from .turbine_reference import build_turbine_reference
+            result=build_turbine_reference(image_path,out,recipe=recipe,features=recipe["observations"],
+                                           progress=progress,on_preview=on_preview,**reference)
+            result["metrics"].update(attempts=attempts,model=model)
+            return result
         exported = export_rotating_machine(recipe, out / "model")
         recipe_path = out / "machine-recipe.json"
         recipe_path.write_text(json.dumps(recipe, ensure_ascii=False, indent=2), encoding="utf-8")

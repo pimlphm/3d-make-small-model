@@ -53,6 +53,7 @@ function status(message, state = '') {
   $('progress-label').textContent = message;
 }
 function runningLabel(message = '') {
+  if (/本机视觉/.test(message)) return '正在识别立体构型…';
   if (/有限元|模态/.test(message)) return '计算动力学…';
   if (/导出|构建|重建|生成概念装配/.test(message)) return '生成模型…';
   if (/草图|图像|识别|图片/.test(message)) return '读取草图…';
@@ -382,6 +383,9 @@ async function showResult(result, jobId, version) {
   const kindTitles = {turbofan:'涡扇发动机', axial_compressor:'轴流压气机', axial_turbine:'轴流涡轮'};
   $('model-title').textContent = result.metrics?.source === 'reference-template'
     ? result.machine.family_label + ' · 示例'
+    : result.workflow==='spatial_concept' ? '空间构型 · 概念件'
+    : result.metrics?.depth_unresolved ? '轮廓草模 · 深度待确认'
+    : result.metrics?.source==='local-volume-fit' ? (result.metrics.recovery.volume_mode==='cuboid'?'透视长方体':'手绘回转体')
     : result.workflow==='universal_sketch' ? '草图补形 · 概念件' : result.hand_profile ? '手绘零件' : result.machine?.family_label ||
     kindTitles[result.recipe?.model_kind || result.structure_graph?.engine_kind] || (result.spec?.name || '三维装配').replaceAll('_', ' ');
   $('interpretation').textContent = result.metrics?.interpretation || '根据已编辑的模型参数重新构建。';
@@ -405,7 +409,13 @@ async function showResult(result, jobId, version) {
     $('geometry-scope').textContent='机匣轮廓和各排位置来自图像。直径暂取 1000 mm，长度按图像比例估算，内部零件为概念补全。';
   }
   if (result.workflow==='universal_sketch') {
-    $('geometry-scope').textContent='依据可见线条补形。厚度和内部凸起为估计，打开原图测量对照可核对。';
+    $('geometry-scope').textContent=result.metrics?.depth_unresolved || result.metrics?.source==='local-volume-fit'
+      ? result.metrics.interpretation : '依据可见线条补形。厚度和内部凸起为估计，打开原图测量对照可核对。';
+  }
+  if(result.workflow==='spatial_concept')$('geometry-scope').textContent=result.metrics.interpretation;
+  if (result.machine?.reference_view==='industrial_cutaway') {
+    const counts=result.machine.counts;
+    $('geometry-scope').textContent='概念补全 · 压气机 '+counts.compressor_stages+' 级，涡轮 '+counts.turbine_stages+' 级。尺寸与叶排数以参数来源为准。';
   }
   if (result.structure_graph) {
     $('geometry-scope').textContent = result.geometry_coverage?.structure_gate_axial_fallback
@@ -489,10 +499,11 @@ async function poll(id, version) {
     }
     const glb=early?.files?.glb || job.preview?.glb;
     if (glb && previewGLB!==glb) {
-      $('model-title').textContent=early?'三维视图':job.preview?.type==='assembly'?'装配预览 · 实体校验中':'轮廓预览 · 正在核对装配';
+      $('model-title').textContent=early?(early.machine?.family_label||'三维视图'):
+        job.preview?.type==='assembly'?(job.preview.machine?.family_label||'装配预览')+' · 实体校验中':'轮廓预览 · 正在核对装配';
       previewGLB=glb;
       try {
-        await displayModel(glb, early?.structure_graph || {},null,early?.spec || job.preview?.spec,early?.machine);
+        await displayModel(glb, early?.structure_graph || {},null,early?.spec || job.preview?.spec,early?.machine || job.preview?.machine);
         if (workspaceVersion!==version) return;
         displayReady=true;
       } catch { displayReady=false; }
@@ -686,7 +697,7 @@ async function initViewer() {
   grid.material.transparent = true; grid.material.opacity = .3;
   let root, meshEntries = [], fitPoints = [], size = 1, center = new THREE.Vector3(), modelVersion = 0, inletDirection=-1, axialViewSign=1;
   let responseOverlay, lastResponseFrame, rotor, isolated = false, jointFocus = false, largeAssembly = false;
-  let playing = false, modelSpec;
+  let playing = false, modelSpec, industrialCut=false;
   playFault=on=>{
     rotor?.playback(on);invalidate();
     $('motion-play').textContent=on?'暂停':'三维回放';
@@ -777,6 +788,12 @@ async function initViewer() {
     const section = $('cutaway').checked, side = view === 'side';
     for (const entry of meshEntries) for (const mat of [].concat(entry.mesh.material)) {
       const planes = section && (entry.shell || isolated) ? (side ? sideClip : clips) : noClip;
+      if(industrialCut && entry.shell) {
+        // Use the opaque remaining wall in the physical cutaway, so the
+        // opposite blade row does not bleed through the uncut casing.
+        if(!mat.wallFinish)mat.wallFinish={opacity:mat.opacity,transparent:mat.transparent,depthWrite:mat.depthWrite};
+        Object.assign(mat,section?{opacity:1,transparent:false,depthWrite:true}:mat.wallFinish);
+      }
       if ((mat.clippingPlanes?.length || 0) !== planes.length || (planes.length && mat.clipIntersection === side)) {
         mat.needsUpdate = true;
       }
@@ -828,11 +845,12 @@ async function initViewer() {
     }
     const target = bounds.getCenter(new THREE.Vector3());
     const span = bounds.getSize(new THREE.Vector3()).length();
-    clips[0].constant = target.y; clips[1].constant = target.z;
+    clips[0].constant = industrialCut && !isolated ? 0 : target.y; clips[1].constant = target.z;
     camera = ['side','front'].includes(view) ? orthographic : perspective;
     controls.object = camera;
     const direction = (view === 'side' ? new THREE.Vector3(0,0,1)
       : view === 'front' ? new THREE.Vector3(axialViewSign*inletDirection,0,0)
+      : industrialCut && !isolated ? new THREE.Vector3(-.84,.40,1.92)
       : new THREE.Vector3(axialViewSign*inletDirection*(axialViewSign < 0 ? 3.6 : 1.35),.55,1.65)).normalize();
     const right = new THREE.Vector3().crossVectors(direction,camera.up).normalize();
     const up = new THREE.Vector3().crossVectors(right,direction).normalize();
@@ -1024,7 +1042,7 @@ async function initViewer() {
     }
     const {nodes, factor, segments, markers, probe} = responseOverlay;
     const scale = factor * 1e-6;
-    responseOverlay.group.visible = !isolated;
+    responseOverlay.group.visible = !isolated && !(industrialCut && frame.time_s===0 && !playing && !frame.fault);
     if (!isolated && !$('explode').valueAsNumber) rotor?.apply(frame,scale);
     const write = (buffer, target, source) => {
       const [x,y,z] = nodes[source];
@@ -1045,7 +1063,7 @@ async function initViewer() {
     }
     const probeLabel = frame.fault ? ' · '+frame.fault+' · 慢放' : rotor ? ' · 转动 1/100 速' : '';
     $('transient-view-caption').textContent = `计算轴线 ×${factor.toLocaleString('zh-CN')} · ${frame.time_s.toFixed(3)} s · ${Math.round(frame.rpm)} rpm${probeLabel}`;
-    $('transient-view-legend').hidden = false;
+    $('transient-view-legend').hidden = industrialCut && frame.time_s===0 && !playing && !frame.fault;
   };
   setMotionModel=(dynamics,spec,machine)=>{
     bindSections(meshEntries,spec,dynamics,machine);
@@ -1076,6 +1094,7 @@ async function initViewer() {
     if (version !== modelVersion) { disposeModel(gltf.scene); return; }
     const prior=root ? {view, angle:$('section-angle').value, screen:host.classList.contains('axial-screen')} : null;
     axial.reset(); markPreset('exterior'); modelSpec=spec;
+    industrialCut=machine?.reference_view==='industrial_cutaway';
     scene.environmentIntensity = .75; renderer.toneMappingExposure = .82;
     if (root) { removeResponseOverlay(); rotor?.dispose(); disposeModel(root); }
     isolated=false; $('restore-assembly').hidden = true;
@@ -1133,7 +1152,7 @@ async function initViewer() {
     rotor = rotorMotion(THREE,meshEntries,dynamics,spec);
     grid.scale.setScalar(size); grid.position.copy(center); grid.position.y = box.min.y - size * .02;
     grid.visible = true; controls.enabled = true;
-    $('explode').value = 0; $('cutaway').checked = false;
+    $('explode').value = 0; $('cutaway').checked = industrialCut;
     host.classList.remove('is-empty');
     $('empty-view').hidden = true; applyCutaway(); fit();
     highlightModel(selectedParts, true);

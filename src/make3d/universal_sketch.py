@@ -1,9 +1,8 @@
 """Bounded local fallback from a raster sketch to editable profile solids.
 
-Use this after the machine-specific and constrained profile tools. The
-drawing is a projection, not depth evidence. Keep the resolved boundaries
-in their original plane, record completion assumptions and leave drawing
-generation to the part selector. All geometric tests below use image pixels.
+Test for end faces and projected edges before treating marks as planar.
+Keep explicit holes and ambiguous outlines in their source plane. Record
+the inferred depth assumptions and leave drawings to the part selector.
 """
 from dataclasses import dataclass, field
 import hashlib
@@ -19,6 +18,7 @@ from scipy import ndimage
 from .cad import export_cad, validate_cad
 from .hand_profile import _boundary, _circle, _knot_indices, _resample
 from .sketch import MAX_IMAGE_BYTES
+from .volume_sketch import infer_volume
 
 _MAX_SIDE = 896
 _MAX_SOLIDS = 12  # Also the solid-hex8 solver's assembly budget.
@@ -379,12 +379,19 @@ def _construct(items):
     if stats["omitted"]:
         assumptions.append("小特征、相交轮廓或超出几何预算的区域有简化，请对照原图复核。")
     spec = validate_cad(dict(name="sketch_relief", units="mm", assumptions=assumptions, parts=parts))
-    return spec, overlay, dict(**roles, **stats, mm_per_px=float(scale[0]))
+    return spec, overlay, dict(**roles, **stats, volume_mode="planar", mm_per_px=float(scale[0]))
 
 
-def _infer(image):
+def _infer(image, *, volume_only=False):
     ink = _foreground(image)
     if ink is None:
+        return None
+    volume = infer_volume(ink)
+    if volume:
+        overlay = [(_Loop(volume.outline), "outline")]
+        overlay.extend((_Loop(np.asarray(line)), "detail") for line in volume.lines)
+        return volume.spec, overlay, volume.evidence
+    if volume_only:
         return None
     features = _features(ink)
     return _construct(features) if features else None
@@ -396,15 +403,15 @@ def infer_universal_sketch(image_path):
     return result[0] if result else None
 
 
-def try_universal_sketch(image_path, out, *, progress=None):
+def try_universal_sketch(image_path, out, *, progress=None, volume_only=False):
     """Produce validated 3D solids and a source overlay. Drawings stay on demand."""
     from PIL import ImageDraw
 
     started = perf_counter()
     notify = progress or (lambda message: None)
-    notify("正在识别独立轮廓、断笔和内孔")
+    notify("正在识别端面、空间棱线与轮廓")
     image, info = _load(image_path)
-    result = _infer(image)
+    result = _infer(image, volume_only=volume_only)
     if not result:
         return None
     spec, overlay, stats = result
@@ -424,10 +431,16 @@ def try_universal_sketch(image_path, out, *, progress=None):
     image.save(review)
     files.update(profile_input=str(original), profile_overlay=str(review))
     target = folder / "sketch-receipt.json"
-    metrics = dict(source="local-mask-profile-fit", interpretation="按输入轮廓和内线推测深度，生成可编辑的概念实体。",
-                   observed_features=[f"主体 {stats['profile']+stats['strip']} 件，凸台 {stats['boss']} 件，凸筋 {stats['rib']} 件。"],
-                   recovery=stats, trace_seconds=round(traced-started, 4),
-                   wall_seconds=round(perf_counter()-started, 4))
+    if stats["volume_mode"] == "planar":
+        source = "local-mask-profile-fit"
+        interpretation = "按输入轮廓和内线推测深度，生成可编辑的概念实体。"
+        features = [f"主体 {stats['profile']+stats['strip']} 件，凸台 {stats['boss']} 件，凸筋 {stats['rib']} 件。"]
+    else:
+        source = "local-volume-fit"
+        interpretation = spec["assumptions"][0]
+        features = [interpretation]
+    metrics = dict(source=source, interpretation=interpretation, observed_features=features, recovery=stats,
+                   trace_seconds=round(traced-started, 4), wall_seconds=round(perf_counter()-started, 4))
     receipt = dict(status="complete", workflow="universal_sketch", spec=spec, files=files,
                    metrics=metrics, image=info, input=str(original), receipt=str(target),
                    concept_only=True, weights_updated=False)
